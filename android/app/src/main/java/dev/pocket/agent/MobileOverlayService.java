@@ -748,6 +748,44 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         if (approvalBox == null) return;
         approvalBox.removeAllViews();
 
+        boolean missingA11y = com.artemis.helper.ArtemisAccessibilityService.getInstance() == null;
+        boolean phoneArming = false;
+        JSONArray jobs = botState.optJSONArray("jobs");
+        if (jobs != null) {
+            for (int i = 0; i < jobs.length(); i++) {
+                JSONObject job = jobs.optJSONObject(i);
+                if (job != null && job.optBoolean("phoneArming")) {
+                    phoneArming = true;
+                    break;
+                }
+            }
+        }
+        if (missingA11y || phoneArming) {
+            approvalBox.setVisibility(View.VISIBLE);
+            approvalBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+            approvalBox.setBackground(AgentStyle.surface(this, 0xff262015, 16, true));
+            TextView permTitle = text(
+                missingA11y ? "Permission needed: Enable Artemis Screen Guide" : "Permissions needed to assist across apps",
+                13
+            );
+            permTitle.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            permTitle.setTextColor(0xffffcc79);
+            approvalBox.addView(permTitle);
+            LinearLayout permRow = new LinearLayout(this);
+            if (missingA11y) {
+                pillButton(permRow, "Enable Artemis", () -> {
+                    Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                }, true, AgentStyle.BLUE);
+            }
+            pillButton(permRow, "Open Permissions", () -> {
+                Intent i = new Intent(this, BotsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            }, false, 0xff3f3f46);
+            approvalBox.addView(permRow);
+            return;
+        }
+
         // 1. Offline multi-step plan approval (from fb6d47c)
         List<DostCommands.Step> offlinePlan = offline.getPlan();
         if (!offlinePlan.isEmpty() && !offline.isRunning()) {
