@@ -387,6 +387,26 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         menu.addView(openSettings);
         openSettings.setOnClickListener(v -> { popup.dismiss(); showScreen("Settings"); });
 
+        View divider3 = new View(this); divider3.setBackgroundColor(AgentStyle.BORDER);
+        menu.addView(divider3, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        TextView clearChat = text("Clear chat", 14);
+        clearChat.setTextColor(AgentStyle.RED);
+        clearChat.setPadding(dp(10), dp(14), dp(10), dp(14));
+        menu.addView(clearChat);
+        clearChat.setOnClickListener(v -> {
+            popup.dismiss();
+            new AlertDialog.Builder(this)
+                .setTitle("Clear chat")
+                .setMessage("Clear conversation history with Dost?")
+                .setPositiveButton("Clear", (d, w) -> {
+                    if (offline != null) offline.clearSession();
+                    request("DELETE", "/bots/" + selected + "/messages", json(), r -> refresh(false));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+
         providerRow.setOnClickListener(v -> { providerChoices.setVisibility(providerChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); modelChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
         modelRow.setOnClickListener(v -> { modelChoices.setVisibility(modelChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); providerChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
         popup.showAsDropDown(anchor, 0, dp(8), Gravity.END);
