@@ -769,7 +769,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         composer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         composer.setTextColor(AgentStyle.TEXT);
         composer.setHintTextColor(AgentStyle.MUTED);
-        composer.setHint("Ask Dost in English or Roman Urdu…");
+        composer.setHint("Ask Dost Anything");
         composer.setMaxLines(4);
         composer.setText(getSharedPreferences("bot-chats", 0).getString("draft-" + selected, draft));
         inputCapsule.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
