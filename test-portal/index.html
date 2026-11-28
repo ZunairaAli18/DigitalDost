@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>City Health Clinic — Appointment Portal (Localhost Test)</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --primary: #0066cc;
+      --primary-hover: #0052a3;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --success: #047857;
+      --success-bg: #ecfdf5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 16px;
+    }
+    .container { max-width: 640px; margin: 0 auto; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      background: #e2e8f0; padding: 10px 12px; border-radius: 12px; margin-bottom: 16px;
+      font-size: 14px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 20px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    h2 { font-size: 20px; margin: 0 0 12px; }
+    .subtitle { color: var(--muted); margin: 0 0 16px; font-size: 15px; }
+    .alert {
+      background: var(--danger-bg); color: var(--danger); border: 1px solid #fecaca;
+      border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-weight: 600;
+    }
+    .success-box {
+      background: var(--success-bg); color: var(--success); border: 1px solid #a7f3d0;
+      border-radius: 12px; padding: 16px; margin-bottom: 16px;
+    }
+    .ref-code { font-size: 26px; font-weight: 800; letter-spacing: 0.04em; margin-top: 6px; }
+    .slot-grid { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+    button {
+      min-height: 52px; padding: 12px 16px; border-radius: 12px; font-size: 16px;
+      font-weight: 600; cursor: pointer; border: 2px solid var(--border);
+      background: #fff; color: var(--text); text-align: left;
+    }
+    button:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
+    button.primary {
+      background: var(--primary); color: #fff; border-color: var(--primary);
+      text-align: center; width: 100%;
+    }
+    button.primary:hover { background: var(--primary-hover); }
+    button.secondary { text-align: center; }
+    button.slot[aria-pressed="true"] {
+      background: #dbeafe; border-color: var(--primary); color: #1e3a8a;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 15px; }
+    input {
+      width: 100%; min-height: 50px; padding: 10px 14px; font-size: 16px;
+      border: 2px solid var(--border); border-radius: 12px;
+    }
+    .actions { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+    .review-row { padding: 10px 0; border-bottom: 1px solid #e2e8f0; }
+    .review-label { color: var(--muted); font-size: 13px; }
+    .review-val { font-size: 17px; font-weight: 700; }
+    .small-btn { min-height: 40px; padding: 6px 12px; font-size: 13px; width: auto; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="toolbar" role="region" aria-label="Localhost test scenario controls">
+      <strong>Test Portal Scenario:</strong>
+      <button type="button" class="small-btn" id="btn-run-a">Reset Run A (Happy Path)</button>
+      <button type="button" class="small-btn" id="btn-run-b">Reset Run B (Slot Conflict)</button>
+      <span id="scenario-badge" style="font-weight:700;color:#0f172a;"></span>
+    </div>
+
+    <main class="card" id="app" aria-live="polite"></main>
+  </div>
+
+  <script>
+    const INITIAL_SLOTS = [
+      { id: "slot-tue-9am", label: "Next Tue · 9:00 AM (Morning)", period: "morning", available: true },
+      { id: "slot-wed-1030am", label: "Next Wed · 10:30 AM (Morning)", period: "morning", available: true },
+      { id: "slot-tue-2pm", label: "Next Tue · 2:00 PM (Afternoon)", period: "afternoon", available: true },
+      { id: "slot-wed-330pm", label: "Next Wed · 3:30 PM (Afternoon)", period: "afternoon", available: true },
+    ];
+
+    const params = new URLSearchParams(window.location.search);
+    let state = createInitialState(params.get("scenario") === "b" ? "b" : "a");
+
+    function createInitialState(scenario) {
+      return {
+        scenario,
+        conflictTriggered: false,
+        step: "picker", // picker | details | review | confirmed
+        slots: INITIAL_SLOTS.map(s => ({ ...s })),
+        selectedSlotId: null,
+        error: "",
+        patient: {
+          fullName: "",
+          phone: "",
+          reason: "",
+        },
+        confirmationRef: "",
+      };
+    }
+
+    function selectedSlot() {
+      return state.slots.find(s => s.id === state.selectedSlotId) || null;
+    }
+
+    function reset(scenario) {
+      state = createInitialState(scenario);
+      const url = new URL(window.location.href);
+      url.searchParams.set("scenario", scenario);
+      window.history.replaceState({}, "", url.toString());
+      render();
+    }
+
+    document.getElementById("btn-run-a").addEventListener("click", () => reset("a"));
+    document.getElementById("btn-run-b").addEventListener("click", () => reset("b"));
+
+    function render() {
+      document.getElementById("scenario-badge").textContent =
+        state.scenario === "b" ? "Active: Run B (Slot Conflict)" : "Active: Run A (Happy Path)";
+
+      const root = document.getElementById("app");
+      root.innerHTML = "";
+
+      const header = document.createElement("h1");
+      header.textContent = "City Health Clinic — Book Appointment";
+      root.appendChild(header);
+
+      if (state.error) {
+        const alert = document.createElement("div");
+        alert.className = "alert";
+        alert.setAttribute("role", "alert");
+        alert.textContent = state.error;
+        root.appendChild(alert);
+      }
+
+      if (state.step === "picker") {
+        renderPicker(root);
+      } else if (state.step === "details") {
+        renderDetails(root);
+      } else if (state.step === "review") {
+        renderReview(root);
+      } else if (state.step === "confirmed") {
+        renderConfirmed(root);
+      }
+    }
+
+    function renderPicker(root) {
+      const sub = document.createElement("p");
+      sub.className = "subtitle";
+      sub.textContent = "Step 1 of 3: Choose an available next-week date and time slot.";
+      root.appendChild(sub);
+
+      const grid = document.createElement("div");
+      grid.className = "slot-grid";
+
+      for (const slot of state.slots) {
+        if (!slot.available) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "slot";
+        btn.id = slot.id;
+        const isSelected = state.selectedSlotId === slot.id;
+        btn.setAttribute("aria-pressed", String(isSelected));
+        btn.textContent = isSelected ? `${slot.label} — Selected` : slot.label;
+        btn.addEventListener("click", () => {
+          state.selectedSlotId = slot.id;
+          state.error = "";
+          render();
+        });
+        grid.appendChild(btn);
+      }
+      root.appendChild(grid);
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "primary";
+      nextBtn.textContent = "Continue to Patient Details";
+      nextBtn.addEventListener("click", () => {
+        if (!selectedSlot()) {
+          state.error = "Please select an appointment slot first.";
+          render();
+          return;
+        }
+        state.error = "";
+        state.step = "details";
+        render();
+      });
+      actions.appendChild(nextBtn);
+      root.appendChild(actions);
+    }
+
+    function renderDetails(root) {
+      const slot = selectedSlot();
+      const sub = document.createElement("p");
+      sub.className = "subtitle";
+      sub.textContent = `Step 2 of 3: Patient Details for ${slot ? slot.label : "your chosen slot"}.`;
+      root.appendChild(sub);
+
+      const fields = [
+        { key: "fullName", id: "input-fullname", label: "Full Name", placeholder: "e.g. Amina Khan" },
+        { key: "phone", id: "input-phone", label: "Phone Number", placeholder: "e.g. 0300-5550199" },
+        { key: "reason", id: "input-reason", label: "Reason for Visit", placeholder: "e.g. General checkup" },
+      ];
+
+      for (const f of fields) {
+        const wrap = document.createElement("div");
+        wrap.className = "field";
+        const lbl = document.createElement("label");
+        lbl.setAttribute("for", f.id);
+        lbl.textContent = f.label;
+        const inp = document.createElement("input");
+        inp.id = f.id;
+        inp.value = state.patient[f.key];
+        inp.placeholder = f.placeholder;
+        inp.setAttribute("aria-label", f.label);
+        inp.addEventListener("input", (e) => {
+          state.patient[f.key] = e.target.value;
+        });
+        wrap.appendChild(lbl);
+        wrap.appendChild(inp);
+        root.appendChild(wrap);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+
+      const sampleBtn = document.createElement("button");
+      sampleBtn.type = "button";
+      sampleBtn.className = "secondary";
+      sampleBtn.textContent = "Fill Sample Patient Details";
+      sampleBtn.addEventListener("click", () => {
+        state.patient = {
+          fullName: "Amina Khan",
+          phone: "0300-5550199",
+          reason: "Routine follow-up checkup",
+        };
+        state.error = "";
+        render();
+      });
+      actions.appendChild(sampleBtn);
+
+      const reviewBtn = document.createElement("button");
+      reviewBtn.type = "button";
+      reviewBtn.className = "primary";
+      reviewBtn.textContent = "Review Appointment";
+      reviewBtn.addEventListener("click", () => {
+        if (!state.patient.fullName.trim() || !state.patient.phone.trim()) {
+          state.error = "Please enter Full Name and Phone Number before reviewing.";
+          render();
+          return;
+        }
+        // Scenario B: Simulate morning slot becoming unavailable during submission/transition
+        const chosen = selectedSlot();
+        if (state.scenario === "b" && !state.conflictTriggered && chosen && chosen.period === "morning") {
+          state.conflictTriggered = true;
+          for (const s of state.slots) {
+            if (s.period === "morning") s.available = false;
+          }
+          state.selectedSlotId = null;
+          state.step = "picker";
+          state.error = `Slot "${chosen.label}" is no longer available. All morning slots are now full. Your entered details were saved — please choose an available slot.`;
+          render();
+          return;
+        }
+        state.error = "";
+        state.step = "review";
+        render();
+      });
+      actions.appendChild(reviewBtn);
+
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "secondary";
+      backBtn.textContent = "Back to Slot Picker";
+      backBtn.addEventListener("click", () => {
+        state.step = "picker";
+        render();
+      });
+      actions.appendChild(backBtn);
+
+      root.appendChild(actions);
+    }
+
+    function renderReview(root) {
+      const slot = selectedSlot();
+      const sub = document.createElement("p");
+      sub.className = "subtitle";
+      sub.textContent = "Step 3 of 3: Please review all details carefully before confirming.";
+      root.appendChild(sub);
+
+      const rows = [
+        ["Selected Slot", slot ? slot.label : "(none)"],
+        ["Full Name", state.patient.fullName],
+        ["Phone Number", state.patient.phone],
+        ["Reason for Visit", state.patient.reason || "General checkup"],
+      ];
+
+      for (const [k, v] of rows) {
+        const div = document.createElement("div");
+        div.className = "review-row";
+        div.innerHTML = `<div class="review-label">${k}</div><div class="review-val"></div>`;
+        div.querySelector(".review-val").textContent = v;
+        root.appendChild(div);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "primary";
+      confirmBtn.textContent = "Confirm Booking";
+      confirmBtn.addEventListener("click", () => {
+        const num = Math.floor(1000 + Math.random() * 9000);
+        state.confirmationRef = `DD-2026-${num}`;
+        state.step = "confirmed";
+        state.error = "";
+        render();
+      });
+      actions.appendChild(confirmBtn);
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "secondary";
+      editBtn.textContent = "Back to Patient Details";
+      editBtn.addEventListener("click", () => {
+        state.step = "details";
+        render();
+      });
+      actions.appendChild(editBtn);
+
+      root.appendChild(actions);
+    }
+
+    function renderConfirmed(root) {
+      const slot = selectedSlot();
+      const box = document.createElement("div");
+      box.className = "success-box";
+      box.innerHTML = `
+        <h2>Booking Confirmed</h2>
+        <div>Your appointment has been booked successfully.</div>
+        <div class="ref-code">Reference: ${state.confirmationRef}</div>
+      `;
+      root.appendChild(box);
+
+      const summary = document.createElement("p");
+      summary.textContent = `${state.patient.fullName} · ${slot ? slot.label : ""} · Phone: ${state.patient.phone}`;
+      root.appendChild(summary);
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "secondary";
+      again.textContent = "Book Another Appointment";
+      again.addEventListener("click", () => reset(state.scenario));
+      actions.appendChild(again);
+      root.appendChild(actions);
+    }
+
+    render();
+  </script>
+</body>
+</html>
