@@ -86,36 +86,16 @@ object CompoundMessaging {
             setPadding(startPad, topPad, endPad, bottomPad)
         }
 
-        // Incoming Bot Avatar (placed on bottom-left, only shown on last message of cluster)
+        // Incoming Dost Amber Speech-Bubble Mascot Avatar (bottom-left on last message of cluster)
         if (!isUser) {
             val avatarSlot = FrameLayout(ctx)
-            val avatarSize = dp(ctx, 32)
+            val avatarSize = dp(ctx, 34)
             if (isLastInGroup) {
-                if (botAvatar.startsWith("bloub:")) {
-                    val parts = botAvatar.split(":")
-                    val bloub = BloubView(ctx).apply {
-                        if (parts.size > 1) shapeId = parts[1]
-                        colorHex = botAccent
-                        if (parts.size > 2) expressionId = parts[2]
-                    }
-                    avatarSlot.addView(bloub, FrameLayout.LayoutParams(avatarSize, avatarSize))
-                } else {
-                    val fallback = TextView(ctx).apply {
-                letterSpacing = -0.06f
-                typeface = AgentStyle.font(ctx)
-                        val initial = if (botAvatar.isNotEmpty()) botAvatar.take(2).uppercase() else botName.take(1).uppercase()
-                        this.text = initial
-                        setTextColor(0xFFFFFFFF.toInt())
-                        textSize = 12f
-                        typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
-                        gravity = Gravity.CENTER
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(try { Color.parseColor(botAccent) } catch (e: Exception) { 0xFF4F46E5.toInt() })
-                        }
-                    }
-                    avatarSlot.addView(fallback, FrameLayout.LayoutParams(avatarSize, avatarSize))
+                val mascotView = View(ctx).apply {
+                    background = MascotDrawable(avatarSize)
+                    contentDescription = "Dost mascot"
                 }
+                avatarSlot.addView(mascotView, FrameLayout.LayoutParams(avatarSize, avatarSize))
             }
             val lpAvatar = LinearLayout.LayoutParams(avatarSize, avatarSize).apply {
                 rightMargin = dp(ctx, 8)
