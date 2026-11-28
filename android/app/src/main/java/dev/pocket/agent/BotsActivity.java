@@ -330,7 +330,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             ? new Intent(this, MobileOverlayService.class).setAction("close")
             : new Intent(this, MobileOverlayService.class).putExtra("botId", selected).putExtra("expand", true));
         Toast.makeText(this, pinned ? "Floating Dost pill dismissed" : "Floating Dost pill is now active over other apps", Toast.LENGTH_SHORT).show();
-        shell();
+        // Update state without tearing down the chat view hierarchy (prevents blank-screen flash)
+        main.postDelayed(() -> refresh(false), 200);
     }
 
     private void chatOptions(View anchor) {
