@@ -361,6 +361,26 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         menu.addView(floating);
         floating.setOnClickListener(v -> { popup.dismiss(); toggleFloatingBot(); });
 
+        View dividerOffline = new View(this); dividerOffline.setBackgroundColor(AgentStyle.BORDER);
+        menu.addView(dividerOffline, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
+        LinearLayout offlineRow = row(); offlineRow.setPadding(dp(10), dp(14), dp(10), dp(14));
+        TextView offlineTitle = text("Offline mode (No LLM)", 14);
+        offlineRow.addView(offlineTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView offlineBadge = text(offlineOnly ? "ON" : "OFF", 12);
+        offlineBadge.setTextColor(offlineOnly ? AgentStyle.GREEN : AgentStyle.MUTED);
+        offlineBadge.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+        offlineRow.addView(offlineBadge);
+        menu.addView(offlineRow);
+        offlineRow.setOnClickListener(v -> {
+            boolean next = !getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
+            getSharedPreferences("dost-prefs", 0).edit().putBoolean("offlineOnly", next).apply();
+            offlineBadge.setText(next ? "ON" : "OFF");
+            offlineBadge.setTextColor(next ? AgentStyle.GREEN : AgentStyle.MUTED);
+            Toast.makeText(this, next ? "Offline mode ON — LLM disabled" : "Offline mode OFF — LLM enabled", Toast.LENGTH_SHORT).show();
+        });
+
         View divider = new View(this); divider.setBackgroundColor(AgentStyle.BORDER);
         menu.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
 
@@ -976,12 +996,13 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         String value = composer.getText().toString().trim();
         if (value.isEmpty()) return;
         String id = selected;
+        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
 
-        // Route offline system-wide phone commands immediately through DostOfflineController (from fb6d47c)
-        if (offlineEnabled && offline != null && offline.canHandleOffline(value)) {
+        // Route offline-only or offline system-wide phone commands through DostOfflineController (from fb6d47c)
+        if (offline != null && (offlineOnly || (offlineEnabled && offline.canHandleOffline(value)))) {
             offline.submit(value);
-            if (!id.isEmpty()) requestQuiet("POST", "/bots/" + id + "/note", json("role", "user", "text", value), v -> {}, () -> {});
+            if (!id.isEmpty()) requestQuiet("POST", "/bots/" + id + "/note", json("role", "user", "text", value), v -> refresh(false), () -> {});
             if (composer != null) composer.setText("");
             draft = "";
             if (!id.isEmpty()) getSharedPreferences("bot-chats", 0).edit().remove("draft-" + id).apply();
