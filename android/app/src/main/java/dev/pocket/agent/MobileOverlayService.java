@@ -660,19 +660,27 @@ public class MobileOverlayService extends Service {
     private void renderSafetyBar() {
         if (safetyRow == null) return;
         safetyRow.removeAllViews();
-        pillButton(safetyRow, "Repeat", () -> {
+        boolean largeScale = getResources().getConfiguration().fontScale >= 1.3f || AgentStyle.textScale > 1.05f;
+        safetyRow.setOrientation(largeScale ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        LinearLayout row1 = largeScale ? new LinearLayout(this) : safetyRow;
+        LinearLayout row2 = largeScale ? new LinearLayout(this) : safetyRow;
+        pillButton(row1, "Repeat", () -> {
             JSONObject g = dostState.optJSONObject("currentGuidance");
             String spoken = g == null ? panelText() : g.optString("spokenSummary", g.optString("stepSummary", panelText()));
             DostSpeech.speak(this, spoken, true);
             dostPost("/dost/repeat", new JSONObject(), false);
         }, false, 0xff27272a);
-        pillButton(safetyRow, "Back", () -> dostPost("/dost/back", new JSONObject(), false), false, 0xff27272a);
-        pillButton(safetyRow, "Cancel", () -> {
+        pillButton(row1, "Back", () -> dostPost("/dost/back", new JSONObject(), false), false, 0xff27272a);
+        pillButton(row2, "Cancel", () -> {
             if (highlightOverlay != null) highlightOverlay.clear();
             MobileAccess.authorize(false);
             dostPost("/dost/cancel", new JSONObject(), false);
         }, false, 0xff3f3f46);
-        pillButton(safetyRow, "Stop", this::dostStop, true, 0xffdc2626);
+        pillButton(row2, "Stop", this::dostStop, true, 0xffdc2626);
+        if (largeScale) {
+            safetyRow.addView(row1, new LinearLayout.LayoutParams(-1, -2));
+            safetyRow.addView(row2, new LinearLayout.LayoutParams(-1, -2));
+        }
     }
 
     private void renderBottomActions() {
