@@ -1,3 +1,3 @@
 <resources>
-    <string name="mobile_accessibility_description">PockoBots uses Artemis to read the screen, take screenshots and tap/type for Mobile Use tasks you start. Screen observations go to your configured BYOK provider. Device actions are disabled when no mobile task controller is active. Pause or stop at any time from the floating panel or notification.</string>
+    <string name="mobile_accessibility_description">DigitalDost uses the on-device ARTEMIS accessibility bridge to read visible screen labels and carry out only the single step you explicitly approve. Screen inspection is active only during user-enabled assistance sessions. Press Stop at any time to immediately cancel pending approvals and halt screen inspection.</string>
 </resources>

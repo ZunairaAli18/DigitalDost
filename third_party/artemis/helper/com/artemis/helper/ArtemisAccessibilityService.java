@@ -158,12 +158,12 @@ public class ArtemisAccessibilityService extends AccessibilityService {
                 builder = new Notification.Builder(this);
             }
 
-            builder.setContentTitle("Pocket Agent · Mobile Use enabled")
-                    .setContentText("Device actions require a mobile task you start")
+            builder.setContentTitle("DigitalDost · Screen Guide enabled")
+                    .setContentText("Screen inspection runs only during active assistance sessions")
                     .setStyle(new Notification.BigTextStyle().bigText(
-                            "The local Artemis bridge responds only to Pocket Agent's private token. "
-                            + "Mobile tasks may send screen observations to your configured provider. "
-                            + "Disable this service in Android Accessibility settings at any time."))
+                            "The local ARTEMIS bridge responds only to DigitalDost's private token "
+                            + "and only when you start an active assistance session. "
+                            + "Press Stop in the floating pill or disable this service in Android Accessibility settings at any time."))
                     .setSmallIcon(android.R.drawable.stat_notify_sync)
                     .setOngoing(true);
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
