@@ -56,6 +56,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private LinearLayout dostPanelContainer;
     private JSONObject dostState = new JSONObject();
     private String lastSpokenStep = "";
+    private DostOfflineController offline;
+    private final DostOfflineController.Listener offlineListener = () -> {
+        if (!isDestroyed() && screen.equals("Chat")) renderDostPanel();
+    };
 
     interface Result { void done(Object value) throws Exception; }
 
@@ -137,10 +141,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         center.setGravity(Gravity.CENTER);
         center.setPadding(dp(32), dp(32), dp(32), dp(32));
 
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.app_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logo.setContentDescription("DigitalDost logo");
+        View logo = new View(this);
+        logo.setBackground(new MascotDrawable(dp(96)));
+        logo.setContentDescription("DigitalDost amber mascot");
         center.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
 
         TextView title = new TextView(this);
@@ -187,6 +190,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         workspace = new BotWorkspace(this);
         markdown = new ChatMarkdown(this);
         DostSpeech.init(this);
+        offline = DostOfflineController.get(this);
+        offline.addListener(offlineListener);
         selected = getIntent().getStringExtra("botId");
         if (selected == null || !selected.matches("[0-9a-f-]{36}")) selected = "";
         if (saved != null) {
@@ -253,6 +258,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
 
     @Override protected void onDestroy() {
+        if (offline != null) offline.removeListener(offlineListener);
         main.removeCallbacksAndMessages(null);
         workspace.stop();
         io.shutdownNow();
@@ -620,16 +626,22 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             return;
         }
 
-        // Front-of-app Floating Pill Hero Strip (maintaining PockoBots glass aesthetic)
+        // Front-of-app Floating Pill Hero Strip (maintaining PockoBots glass aesthetic + amber Dost mascot)
         LinearLayout floatingStrip = column();
         floatingStrip.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout topRow = row();
+        View cardMascot = new View(this);
+        cardMascot.setBackground(new MascotDrawable(dp(40)));
+        cardMascot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        mlp.rightMargin = dp(10);
+        topRow.addView(cardMascot, mlp);
         LinearLayout copy = column();
-        TextView pillTitle = text("Floating Dost Pill", 15);
+        TextView pillTitle = text("Floating Dost Mascot", 15);
         pillTitle.setTypeface(AgentStyle.font(this), Typeface.BOLD);
         pillTitle.setPadding(0, 0, 0, dp(2));
         copy.addView(pillTitle);
-        floatingPillStatusText = muted("Pin Dost over any app for step-by-step guidance", 12);
+        floatingPillStatusText = muted("Offline + 5-Agent mascot over any app", 12);
         floatingPillStatusText.setPadding(0, 0, 0, 0);
         copy.addView(floatingPillStatusText);
         topRow.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
@@ -918,8 +930,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
         JSONObject guidance = dostState.optJSONObject("currentGuidance");
         JSONObject pending = dostState.optJSONObject("pendingApproval");
-        boolean active = dostState.optBoolean("active", false);
-        String status = dostState.optString("status", "idle");
+        boolean offlineActive = offline != null && offline.isActive();
+        boolean active = offlineActive || dostState.optBoolean("active", false);
+        String status = offlineActive ? (offline.isRunning() ? "offline_running" : "offline") : dostState.optString("status", "idle");
 
         if (active || guidance != null) {
             LinearLayout card = column();
@@ -927,17 +940,38 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             AgentStyle.card(card);
             card.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 
-            TextView badge = muted("DOST STEP GUIDE · " + status.toUpperCase(Locale.ROOT).replace('_', ' '), 11);
+            TextView badge = muted((offlineActive ? "OFFLINE DOST · " : "DOST STEP GUIDE · ") + status.toUpperCase(Locale.ROOT).replace('_', ' '), 11);
             badge.setPadding(0, 0, 0, dp(4));
             card.addView(badge);
 
-            String stepText = guidance == null ? "Ready to assist." : guidance.optString("stepSummary", "Ready to assist.");
+            String stepText = offlineActive ? offline.getStatus()
+                : (guidance == null ? "Ready to assist." : guidance.optString("stepSummary", "Ready to assist."));
             TextView stepView = text(stepText, 15);
             stepView.setTypeface(AgentStyle.font(this), Typeface.BOLD);
             stepView.setPadding(0, dp(2), 0, dp(6));
             card.addView(stepView);
 
-            if (pending != null && "pending".equals(pending.optString("status"))) {
+            // Offline multi-step plan approval (Do it | Show me | Cancel)
+            if (offlineActive && !offline.getPlan().isEmpty() && !offline.isRunning()) {
+                LinearLayout planBox = column();
+                planBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+                planBox.setBackground(AgentStyle.surface(this, AgentStyle.dark ? 0xff1e293b : 0xffeef2ff, 14, true));
+                planBox.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+                List<DostCommands.Step> steps = offline.getPlan();
+                for (int i = 0; i < steps.size(); i++) {
+                    planBox.addView(text((i + 1) + ". " + steps.get(i).describe(), 13));
+                }
+                LinearLayout planRow = row();
+                Button doItBtn = button(planRow, "Do it", () -> offline.runPlan(), true);
+                doItBtn.setBackground(AgentStyle.surface(this, AgentStyle.GREEN, 22, false));
+                doItBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                Button showBtn = button(planRow, "Show me", () -> offline.showMe(), false);
+                showBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                Button noBtn = button(planRow, "Cancel", () -> offline.cancelPlan(), false);
+                noBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                planBox.addView(planRow);
+                card.addView(planBox);
+            } else if (pending != null && "pending".equals(pending.optString("status"))) {
                 JSONObject action = pending.optJSONObject("action");
                 String approvalId = pending.optString("approvalId");
                 String summary = action == null ? "Approve step" : action.optString("plainLanguageSummary", action.optString("targetLabel"));
@@ -979,6 +1013,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             backBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             Button cancelBtn = button(safetyRow2, "Cancel", () -> {
                 MobileAccess.authorize(false);
+                if (offline != null) offline.cancelPlan();
                 dostAction("POST", "/dost/cancel", json());
             }, false);
             cancelBtn.setSingleLine(true);
@@ -986,6 +1021,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             Button stopBtn = button(safetyRow2, "Stop", () -> {
                 MobileAccess.authorize(false);
                 DostSpeech.stop();
+                if (offline != null) offline.stop();
                 dostAction("POST", "/dost/stop", json());
             }, true);
             stopBtn.setSingleLine(true);
@@ -1028,8 +1064,21 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
     private void send() {
         String value = composer.getText().toString().trim();
-        if (value.isEmpty() || selected.isEmpty()) return;
+        if (value.isEmpty()) return;
         String id = selected;
+        boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
+
+        // Route offline system-wide phone commands immediately through DostOfflineController (from fb6d47c)
+        if (offlineEnabled && offline != null && offline.canHandleOffline(value)) {
+            offline.submit(value);
+            if (composer != null) composer.setText("");
+            draft = "";
+            if (!id.isEmpty()) getSharedPreferences("bot-chats", 0).edit().remove("draft-" + id).apply();
+            return;
+        }
+        if (offline != null) offline.clearSession();
+        if (id.isEmpty()) return;
+
         JSONObject s = state.optJSONObject("settings");
         boolean hasModel = s != null && (!s.optString("executionProvider", "byok").equals("byok") || s.optBoolean("hasActiveKey", s.optBoolean("hasKey")));
 
@@ -1238,7 +1287,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             else startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
         }, R.drawable.lucide_bell);
         permissionRow(content, "Screen Guide (ARTEMIS Accessibility)", accessibility() ? "Allowed" : "Not allowed", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)), R.drawable.lucide_accessibility);
-        permissionRow(content, "Floating Dost Pill (Display over apps)", Settings.canDrawOverlays(this) ? "Allowed" : "Not allowed", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))), R.drawable.lucide_layers);
+        permissionRow(content, "Floating Dost Mascot (Display over apps)", Settings.canDrawOverlays(this) ? "Allowed" : "Not allowed", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))), R.drawable.lucide_layers);
+        boolean micOk = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean contactsOk = checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        permissionRow(content, "Microphone & Contacts (Offline Voice & Call)", (micOk && contactsOk) ? "Allowed" : (micOk ? "Mic allowed · Contacts optional" : "Not allowed"), () -> requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.READ_CONTACTS}, 62), R.drawable.lucide_phone);
         boolean unrestricted = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
         permissionRow(content, "Background battery access", unrestricted ? "Unrestricted" : "Restricted by Android", () -> startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)), R.drawable.lucide_battery);
         permissionRow(content, "Android voice data (Read Aloud)", "Manage installed offline voices", () -> {
