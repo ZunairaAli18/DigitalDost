@@ -408,6 +408,38 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         modelRow.addView(modelName, new LinearLayout.LayoutParams(0, -2, 1));
         menu.addView(modelRow); menu.addView(modelChoices);
 
+        String currentEffort = bot.optString("effort", "high");
+        LinearLayout effortChoices = column(); effortChoices.setVisibility(View.GONE);
+        LinearLayout effortRow = row(); effortRow.setPadding(dp(10), dp(12), dp(10), dp(12));
+        TextView effortLabel = text("Effort:", 14); effortLabel.setPadding(0, 0, dp(8), 0); effortRow.addView(effortLabel);
+        TextView effortName = text(effortLabel(currentEffort) + "  \u2304", 14);
+        effortName.setPadding(dp(6), 0, 0, 0);
+        effortRow.addView(effortName, new LinearLayout.LayoutParams(0, -2, 1));
+        menu.addView(effortRow); menu.addView(effortChoices);
+        String[][] efforts = {
+            {"low", "Low"},
+            {"medium", "Medium"},
+            {"high", "High"},
+            {"xhigh", "X-High"},
+            {"max", "Max (Ultra)"}
+        };
+        for (String[] e : efforts) {
+            boolean active = e[0].equals(currentEffort);
+            TextView opt = text((active ? "✓ " : "   ") + e[1], 14);
+            opt.setPadding(dp(14), dp(10), dp(14), dp(10));
+            if (active) {
+                opt.setTextColor(AgentStyle.BLUE);
+                opt.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            }
+            opt.setOnClickListener(v -> {
+                effortName.setText(e[1] + "  \u2304");
+                effortChoices.setVisibility(View.GONE);
+                popup.update(dp(290), -2);
+                request("PUT", "/bots/" + botId, json("effort", e[0]), r -> refresh(false));
+            });
+            effortChoices.addView(opt);
+        }
+
         View divider2 = new View(this); divider2.setBackgroundColor(AgentStyle.BORDER);
         menu.addView(divider2, new LinearLayout.LayoutParams(-1, dp(1)));
 
@@ -436,11 +468,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 .show();
         });
 
-        providerRow.setOnClickListener(v -> { providerChoices.setVisibility(providerChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); modelChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
-        modelRow.setOnClickListener(v -> { modelChoices.setVisibility(modelChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); providerChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
+        providerRow.setOnClickListener(v -> { providerChoices.setVisibility(providerChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); modelChoices.setVisibility(View.GONE); effortChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
+        modelRow.setOnClickListener(v -> { modelChoices.setVisibility(modelChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); providerChoices.setVisibility(View.GONE); effortChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
+        effortRow.setOnClickListener(v -> { effortChoices.setVisibility(effortChoices.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); providerChoices.setVisibility(View.GONE); modelChoices.setVisibility(View.GONE); popup.update(dp(290), -2); });
         popup.showAsDropDown(anchor, 0, dp(8), Gravity.END);
         fillProviderChoices(providerChoices, popup, currentProvider, providerMark, providerName);
         fillModelChoices(modelChoices, popup, currentProvider, currentModel, modelTitle, modelName);
+    }
+
+    private static String effortLabel(String effort) {
+        if ("low".equals(effort)) return "Low";
+        if ("medium".equals(effort)) return "Medium";
+        if ("xhigh".equals(effort)) return "X-High";
+        if ("max".equals(effort)) return "Max (Ultra)";
+        return "High";
     }
 
     private void fillProviderChoices(LinearLayout choices, PopupWindow popup, String currentProvider, ImageView mark, TextView title) {
