@@ -768,7 +768,7 @@ public class MobileOverlayService extends Service {
         }
         surface.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(Math.max(dp(160), getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(40)), View.AT_MOST));
+            View.MeasureSpec.makeMeasureSpec(Math.max(dp(160), getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(40)), View.MeasureSpec.AT_MOST));
         int height = surface.getMeasuredHeight();
         layout.width = width;
         layout.height = height;
