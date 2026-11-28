@@ -17,10 +17,13 @@ final class AgentStyle {
         BLUE=Color.rgb(0,122,255), ACCENT=Color.rgb(6,182,212),
         GREEN=Color.rgb(16,185,129), RED=Color.rgb(244,63,94);
     static boolean dark=true;
+    static float textScale=1.0f;
 
     static void applyTheme(Context context){
         String choice=context.getSharedPreferences("appearance",0).getString("theme","dark");
         dark=!choice.equals("light");
+        boolean largerText=context.getSharedPreferences("dost-prefs",0).getBoolean("largerText",false);
+        textScale=largerText?1.28f:1.0f;
         BACK=dark?0xff09090B:0xffF8FAFC;
         PANEL=dark?0xff18181B:0xffFFFFFF;
         BORDER=dark?0xff27272A:0xffE2E8F0;
@@ -51,28 +54,30 @@ final class AgentStyle {
 
     static Typeface font(Context context){return context.getResources().getFont(R.font.inter);}
 
+    static float scaled(float sp){return sp*textScale;}
+
     static TextView text(Context context,String value,int size){
         TextView view=new TextView(context);
         view.setText(value);
         view.setTextColor(TEXT);
-        view.setTextSize(size);
+        view.setTextSize(scaled(size));
         view.setTypeface(font(context));
-        view.setLetterSpacing(-0.06f);
+        view.setLetterSpacing(-0.04f);
         return view;
     }
 
     static void button(Button view,boolean primary){
         Context context=view.getContext();
         view.setAllCaps(false);
-        view.setTextSize(13);
+        view.setTextSize(scaled(14));
         view.setTypeface(font(context),Typeface.BOLD);
-        view.setLetterSpacing(-0.06f);
+        view.setLetterSpacing(-0.04f);
         view.setTextColor(primary?0xffffffff:TEXT);
-        view.setMinHeight(dp(context,44));
-        view.setMinimumHeight(dp(context,44));
-        view.setMinWidth(dp(context,44));
-        view.setMinimumWidth(dp(context,44));
-        view.setPadding(dp(context,16),dp(context,8),dp(context,16),dp(context,8));
+        view.setMinHeight(dp(context,48));
+        view.setMinimumHeight(dp(context,48));
+        view.setMinWidth(dp(context,48));
+        view.setMinimumWidth(dp(context,48));
+        view.setPadding(dp(context,16),dp(context,10),dp(context,16),dp(context,10));
         view.setStateListAnimator(null);
         int rippleColor = dark ? Color.argb(40,255,255,255) : Color.argb(30,0,0,0);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor),
@@ -84,11 +89,12 @@ final class AgentStyle {
 
     static void input(EditText view){
         Context context=view.getContext();
-        view.setTextSize(14);
+        view.setTextSize(scaled(15));
         view.setTextColor(TEXT);
         view.setHintTextColor(MUTED);
         view.setTypeface(font(context));
-        view.setLetterSpacing(-0.06f);
+        view.setLetterSpacing(-0.04f);
+        view.setMinHeight(dp(context,48));
         view.setPadding(dp(context,14),dp(context,12),dp(context,14),dp(context,12));
         view.setBackground(surface(context,PANEL,16,true));
     }
