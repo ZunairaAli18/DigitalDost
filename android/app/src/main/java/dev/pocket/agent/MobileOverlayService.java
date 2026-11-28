@@ -544,10 +544,9 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 meta = new LinearLayout(this);
                 meta.setGravity(Gravity.CENTER_VERTICAL);
                 meta.setPadding(0, dp(2), 0, 0);
+                meta.setVisibility(View.GONE);
                 detail = text("", 11);
-                detail.setTextIsSelectable(false);
-                detail.setTextColor(0xffffcc79); // Warm amber accent badge
-                detail.setPadding(0, 0, dp(8), 0);
+                detail.setVisibility(View.GONE);
                 meta.addView(detail);
                 captions.addView(meta);
                 header.addView(captions, new LinearLayout.LayoutParams(0, -2, 1));
@@ -659,14 +658,13 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         }
 
         if (!circle) {
-            boolean offlineOn = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
             String statusTitle = listening ? "Listening…"
                 : offline.isRunning() ? "Dost is working offline…"
                 : offline.isActive() ? "DigitalDost · Offline"
                 : "DigitalDost · " + formatStatus(dostState.optString("status", "idle"));
             heading.setText(statusTitle);
             ((ShimmerTextView) heading).active(live);
-            detail.setText(offlineOn ? "Offline Mode + 5-Agent Ready" : "BYOK / 5-Agent Mode");
+            detail.setVisibility(View.GONE);
 
             if (expanded) {
                 renderModes();
