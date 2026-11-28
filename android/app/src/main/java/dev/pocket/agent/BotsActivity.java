@@ -23,6 +23,8 @@ import java.util.concurrent.*;
 public class BotsActivity extends androidx.activity.ComponentActivity {
     static volatile boolean foreground;
     private static final int VOICE_REQUEST_CODE = 7101;
+    private static final int ATTACH_IMAGE_REQUEST_CODE = 7102;
+    private static final int TAKE_IMAGE_REQUEST_CODE = 7103;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(3);
@@ -51,11 +53,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private JSONArray providerList;
     private JSONObject modelCatalogue;
     private String modelCatalogueProvider = "";
-    private Button floatingPillToggleButton;
-    private TextView floatingPillStatusText;
     private LinearLayout dostPanelContainer;
     private JSONObject dostState = new JSONObject();
     private String lastSpokenStep = "";
+    private String pendingAttachmentLabel = "";
     private DostOfflineController offline;
     private final DostOfflineController.Listener offlineListener = () -> {
         if (!isDestroyed() && screen.equals("Chat")) renderDostPanel();
@@ -201,6 +202,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if (screen.equals("Setup") || screen.equals("Marketplace") || screen.equals("Browser") || screen.equals("Terminal") || screen.equals("Files")) {
             screen = "Chat";
         }
+        if (!getSharedPreferences("bot-setup", 0).getBoolean("seen-v2", false)) {
+            screen = "Permissions";
+        }
         showLoadingScreen("Starting your DigitalDost companion…");
     }
 
@@ -301,7 +305,6 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                     if (rebuild || selectionChanged || body == null) { shell(); signature = ""; }
                     if (!signature.equals(changed)) {
                         signature = changed;
-                        updateFloatingPillBanner();
                         renderDostPanel();
                         if (screen.equals("Chat") && !selected.isEmpty()) renderThread();
                     }
@@ -327,26 +330,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             ? new Intent(this, MobileOverlayService.class).setAction("close")
             : new Intent(this, MobileOverlayService.class).putExtra("botId", selected).putExtra("expand", true));
         Toast.makeText(this, pinned ? "Floating Dost pill dismissed" : "Floating Dost pill is now active over other apps", Toast.LENGTH_SHORT).show();
-        main.postDelayed(this::updateFloatingPillBanner, 250);
-    }
-
-    private void updateFloatingPillBanner() {
-        if (floatingPillToggleButton == null || floatingPillStatusText == null) return;
-        boolean pinned = MobileOverlayService.pinnedFor(selected);
-        boolean overlayOk = Settings.canDrawOverlays(this);
-        boolean a11yOk = accessibility();
-        floatingPillToggleButton.setText(pinned ? "Dismiss Floating Pill" : "Open Floating Pill");
-        floatingPillToggleButton.setContentDescription(pinned ? "Dismiss Floating Dost Pill" : "Open Floating Dost Pill over other apps");
-        AgentStyle.button(floatingPillToggleButton, !pinned);
-        String status;
-        if (pinned) {
-            status = a11yOk ? "Active over apps · ARTEMIS Screen Guide ready" : "Active over apps · Enable Screen Guide in Permissions for live screen steps";
-        } else if (!overlayOk) {
-            status = "Tap to allow overlay permission and pin Dost over any app";
-        } else {
-            status = a11yOk ? "Pin Dost over any app for step-by-step guidance" : "Pin Dost over any app · Screen Guide optional in Permissions";
-        }
-        floatingPillStatusText.setText(status);
+        shell();
     }
 
     private void chatOptions(View anchor) {
@@ -538,8 +522,6 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         dockOverlay = null;
         headerAvatar = null;
         composerAction = null;
-        floatingPillToggleButton = null;
-        floatingPillStatusText = null;
         dostPanelContainer = null;
         chatBusy = false;
         currentJob = null;
@@ -556,7 +538,13 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         }
 
         if (chatScreen) {
-            JSONObject bot = detail != null && detail.optJSONObject("bot") != null ? detail.optJSONObject("bot") : json("name", "Dost", "avatar", "bloub:cercle:sourire", "accent", "#007AFF");
+            // Top-left: Floating Dost Pill circle button
+            AgentIcon pillIcon = new AgentIcon(this, "floating", "Toggle Floating Dost Pill", this::toggleFloatingBot);
+            header.addView(GlassControls.wrap(pillIcon, 24f, MobileOverlayService.pinnedFor(selected)),
+                new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START | Gravity.CENTER_VERTICAL));
+
+            // Center: Dost mascot + "Dost" title pill
+            JSONObject bot = detail != null && detail.optJSONObject("bot") != null ? detail.optJSONObject("bot") : json("name", "Dost", "avatar", "dost:mascot", "accent", "#FFCC79");
             LinearLayout identity = row();
             identity.setClipChildren(false);
             identity.setClipToPadding(false);
@@ -565,23 +553,17 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             identity.setMinimumHeight(dp(48));
             headerAvatar = new WorkingAvatarView(this, bot, 14);
             identity.addView(headerAvatar, new LinearLayout.LayoutParams(dp(30), dp(30)));
-            TextView name = text("DigitalDost", 17);
+            TextView name = text("Dost", 17);
             name.setTextColor(AgentStyle.TEXT);
             name.setTypeface(AgentStyle.font(this), Typeface.BOLD);
             name.setSingleLine(true);
             identity.addView(name);
-            header.addView(GlassControls.wrap(identity, 24f, false), new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
+            header.addView(GlassControls.wrap(identity, 24f, false), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
-            LinearLayout rightActions = row();
-            AgentIcon pillIcon = new AgentIcon(this, "floating", "Toggle Floating Dost Pill", this::toggleFloatingBot);
-            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(dp(48), dp(48));
-            pillLp.rightMargin = dp(8);
-            rightActions.addView(GlassControls.wrap(pillIcon, 24f, MobileOverlayService.pinnedFor(selected)), pillLp);
-
+            // Top-right: Companion options
             AgentIcon menu = new AgentIcon(this, "chatmenu", "Companion options", () -> {});
             menu.setOnClickListener(this::chatOptions);
-            rightActions.addView(GlassControls.wrap(menu, 24f, false), new LinearLayout.LayoutParams(dp(48), dp(48)));
-            header.addView(rightActions, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
+            header.addView(GlassControls.wrap(menu, 24f, false), new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END | Gravity.CENTER_VERTICAL));
         } else {
             String title = screen.equals("Accessibility") ? "Accessibility"
                 : screen.equals("Permissions") ? "Permissions & background"
@@ -626,33 +608,6 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             return;
         }
 
-        // Front-of-app Floating Pill Hero Strip (maintaining PockoBots glass aesthetic + amber Dost mascot)
-        LinearLayout floatingStrip = column();
-        floatingStrip.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout topRow = row();
-        View cardMascot = new View(this);
-        cardMascot.setBackground(new MascotDrawable(dp(40)));
-        cardMascot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        mlp.rightMargin = dp(10);
-        topRow.addView(cardMascot, mlp);
-        LinearLayout copy = column();
-        TextView pillTitle = text("Floating Dost Mascot", 15);
-        pillTitle.setTypeface(AgentStyle.font(this), Typeface.BOLD);
-        pillTitle.setPadding(0, 0, 0, dp(2));
-        copy.addView(pillTitle);
-        floatingPillStatusText = muted("Offline + 5-Agent mascot over any app", 12);
-        floatingPillStatusText.setPadding(0, 0, 0, 0);
-        copy.addView(floatingPillStatusText);
-        topRow.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-        floatingPillToggleButton = button(topRow, "Open Floating Pill", this::toggleFloatingBot, true);
-        floatingStrip.addView(topRow);
-        View floatingCard = GlassControls.wrap(floatingStrip, 20f, false);
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
-        cardLp.setMargins(0, dp(6), 0, dp(4));
-        floatingCard.setLayoutParams(cardLp);
-        updateFloatingPillBanner();
-
         chatScroll = new ChatScrollView(this, atEnd -> {
             follow = atEnd;
             if (jumpToLatest != null) jumpToLatest.setVisibility(atEnd ? View.GONE : View.VISIBLE);
@@ -680,8 +635,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         bottomRow.setGravity(Gravity.CENTER_VERTICAL);
         bottomRow.setPadding(0, dp(4), 0, dp(2));
 
-        AgentIcon attach = new AgentIcon(this, "plus", "Dost quick prompts and actions", () -> {
-            CompoundMessaging.showAttachmentSheet(this, prompt -> {
+        AgentIcon attach = new AgentIcon(this, "plus", "Attach image, take image, or quick prompts", () -> {
+            CompoundMessaging.showAttachmentSheet(this, this::attachImage, this::takeImage, prompt -> {
                 if (composer != null) composer.setText(prompt);
             }, () -> new AlertDialog.Builder(this)
                 .setTitle("Clear messages")
@@ -726,16 +681,33 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
         bottomBarContainer.addView(bottomRow, new LinearLayout.LayoutParams(-1, -2));
 
-        // Add clean 2-tab GlassDock below composer so user can switch between Dost & Settings seamlessly
-        View inlineDock = GlassDock.create(this, AgentStyle.dark, 0, index -> {
+        // Add clean 2-tab GlassDock below composer with red badge when any permission is not allowed
+        View inlineDock = GlassDock.create(this, AgentStyle.dark, 0, hasMissingPermissions(), index -> {
             if (index == 1) showScreen("Settings");
         });
         bottomBarContainer.addView(inlineDock, new LinearLayout.LayoutParams(-1, dp(72)));
 
-        LinearLayout topComposite = column();
-        topComposite.addView(floatingCard);
-        topComposite.addView(dostPanelContainer);
-        floatChatControls(header, topComposite, bottomBarContainer);
+        floatChatControls(header, dostPanelContainer, bottomBarContainer);
+    }
+
+    private void attachImage() {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(Intent.createChooser(intent, "Attach image"), ATTACH_IMAGE_REQUEST_CODE);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No image picker found on this device.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void takeImage() {
+        Intent intent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+        try {
+            startActivityForResult(intent, TAKE_IMAGE_REQUEST_CODE);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No camera app found on this device.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void startVoiceInput() {
@@ -751,10 +723,27 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == VOICE_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == VOICE_REQUEST_CODE) {
             ArrayList<String> matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if (matches != null && !matches.isEmpty() && composer != null) {
                 composer.setText(matches.get(0));
+                composer.setSelection(composer.getText().length());
+            }
+        } else if (requestCode == ATTACH_IMAGE_REQUEST_CODE && data.getData() != null) {
+            Uri uri = data.getData();
+            String name = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "image";
+            pendingAttachmentLabel = "[Attached image: " + name + "]";
+            Toast.makeText(this, "Image attached: " + name, Toast.LENGTH_SHORT).show();
+            if (composer != null && composer.getText().toString().trim().isEmpty()) {
+                composer.setText("Help me with this attached image: " + name);
+                composer.setSelection(composer.getText().length());
+            }
+        } else if (requestCode == TAKE_IMAGE_REQUEST_CODE) {
+            pendingAttachmentLabel = "[Captured photo]";
+            Toast.makeText(this, "Photo captured and ready to send", Toast.LENGTH_SHORT).show();
+            if (composer != null && composer.getText().toString().trim().isEmpty()) {
+                composer.setText("Help me with this photo I just took");
                 composer.setSelection(composer.getText().length());
             }
         }
@@ -849,7 +838,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         fade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{AgentStyle.BACK & 0x00ffffff, (AgentStyle.BACK & 0x00ffffff) | 0x33000000, (AgentStyle.BACK & 0x00ffffff) | 0x66000000}));
         dockOverlay.addView(fade, new FrameLayout.LayoutParams(-1, -1));
-        dockOverlay.addView(GlassDock.create(this, AgentStyle.dark, tab, index -> {
+        dockOverlay.addView(GlassDock.create(this, AgentStyle.dark, tab, hasMissingPermissions(), index -> {
             if (index == 0) showScreen("Chat");
             if (index == 1) showScreen("Settings");
         }), new FrameLayout.LayoutParams(-1, dp(78), Gravity.BOTTOM));
@@ -1262,6 +1251,15 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
 
     private boolean accessibility() { return com.artemis.helper.ArtemisAccessibilityService.getInstance() != null; }
+
+    boolean hasMissingPermissions() {
+        boolean notifications = getSystemService(NotificationManager.class).areNotificationsEnabled();
+        boolean overlay = Settings.canDrawOverlays(this);
+        boolean a11y = accessibility();
+        boolean unrestricted = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+        boolean mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        return !notifications || !overlay || !a11y || !unrestricted || !mic;
+    }
 
     private void permissionRow(LinearLayout content, String title, String status, Runnable action, int icon) {
         LinearLayout item = row(); item.setPadding(dp(8), dp(18), dp(8), dp(18)); item.setMinimumHeight(dp(56));
