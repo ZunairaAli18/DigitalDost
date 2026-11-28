@@ -45,18 +45,8 @@ data class DockTabItem(
 )
 
 val DockTabs = listOf(
-    DockTabItem("Home", R.drawable.phosphor_house_regular, R.drawable.phosphor_house_fill),
-    DockTabItem("Marketplace", R.drawable.phosphor_storefront_regular, R.drawable.phosphor_storefront_fill),
-    DockTabItem("Browser", R.drawable.phosphor_globe_regular, R.drawable.phosphor_globe_fill),
-    DockTabItem("Terminal", R.drawable.phosphor_terminal_window_regular, R.drawable.phosphor_terminal_window_fill),
+    DockTabItem("Dost", R.drawable.phosphor_chat_circle_regular, R.drawable.phosphor_chat_circle_fill),
     DockTabItem("Settings", R.drawable.phosphor_gear_six_regular, R.drawable.phosphor_gear_six_fill)
-)
-
-val WorkspaceTabs = listOf(
-    DockTabItem("Chat", R.drawable.phosphor_chat_circle_regular, R.drawable.phosphor_chat_circle_fill),
-    DockTabItem("Browser", R.drawable.phosphor_globe_regular, R.drawable.phosphor_globe_fill),
-    DockTabItem("Terminal", R.drawable.phosphor_terminal_window_regular, R.drawable.phosphor_terminal_window_fill),
-    DockTabItem("Files", R.drawable.phosphor_folder_open_regular, R.drawable.phosphor_folder_open_fill)
 )
 
 @Composable
@@ -128,21 +118,29 @@ fun GlassDockBar(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                            modifier = Modifier.size(if (compact) 20.dp else 22.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 painter = painterResource(if (selected) tab.selectedIcon else tab.icon),
                                 contentDescription = null,
                                 tint = contentTint,
-                                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+                                modifier = Modifier.size(if (compact) 20.dp else 22.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = tab.label,
+                            color = contentTint,
+                            fontSize = (14f * AgentStyle.textScale).sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -155,9 +153,6 @@ object GlassDock {
     @JvmStatic
     fun create(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, DockTabs, action)
 
-    @JvmStatic
-    fun createWorkspace(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, WorkspaceTabs, action)
-
     private fun createDock(context: Context, dark: Boolean, selected: Int, tabs: List<DockTabItem>, action: IntConsumer): View =
         ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -168,7 +163,7 @@ object GlassDock {
                         selectedIndex = selected,
                         onTabSelected = { action.accept(it) },
                         tabs = tabs,
-                        compact = tabs == WorkspaceTabs
+                        compact = false
                     )
                 }
             }
