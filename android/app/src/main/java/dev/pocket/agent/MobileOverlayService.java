@@ -888,6 +888,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         if (logs == null) return;
         logs.removeAllViews();
 
+        String lastBotMsg = "";
         JSONArray messages = botState.optJSONArray("messages");
         if (messages != null && messages.length() > 0) {
             int start = Math.max(0, messages.length() - 12);
@@ -898,9 +899,12 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 if (msgText.isEmpty()) continue;
                 boolean isUser = "user".equals(m.optString("role"));
                 addFloatingBubble(msgText, isUser);
+                if (!isUser) lastBotMsg = msgText;
             }
         } else {
-            addFloatingBubble(panelText(), false);
+            String fallback = panelText();
+            addFloatingBubble(fallback, false);
+            lastBotMsg = fallback == null ? "" : fallback.trim();
         }
 
         // Live streaming LLM text if currently generating
@@ -916,7 +920,10 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             }
             if (sb.length() > 0) addFloatingBubble(sb.toString(), false);
         } else if (offline.isActive()) {
-            addFloatingBubble(offline.getStatus(), false);
+            String statusText = offline.getStatus() == null ? "" : offline.getStatus().trim();
+            if (!statusText.isEmpty() && !statusText.equals(lastBotMsg)) {
+                addFloatingBubble(statusText, false);
+            }
         }
     }
 
