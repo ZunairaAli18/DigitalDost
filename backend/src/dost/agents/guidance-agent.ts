@@ -42,8 +42,9 @@ export function isSlotControl(control: ScreenControl): boolean {
 
 function isNextOrContinueButton(control: ScreenControl): boolean {
   if (!control.enabled || control.editable || control.isFinalConfirmation) return false;
-  return /\b(continue|next|proceed|review|save\s*&\s*continue|go\s+to)\b/i.test(
-    control.label,
+  if (isSlotControl(control)) return false;
+  return /\b(continue|next\s+step|^next$|proceed|review|save\s*&\s*continue|go\s+to)\b/i.test(
+    control.label.trim(),
   );
 }
 
