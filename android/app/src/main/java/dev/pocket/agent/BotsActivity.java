@@ -646,14 +646,11 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if (jumpToLatest != null) jumpToLatest.setVisibility(atEnd ? View.GONE : View.VISIBLE);
             if (atEnd) markChatRead();
         });
-        LinearLayout scrollContent = column();
         dostPanelContainer = column();
-        dostPanelContainer.setPadding(0, dp(4), 0, dp(8));
-        scrollContent.addView(dostPanelContainer);
+        dostPanelContainer.setPadding(0, dp(4), 0, dp(4));
         thread = column();
         thread.setPadding(0, dp(4), 0, dp(8));
-        scrollContent.addView(thread);
-        chatScroll.addView(scrollContent);
+        chatScroll.addView(thread);
         body.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         renderDostPanel();
 
@@ -723,7 +720,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         });
         bottomBarContainer.addView(inlineDock, new LinearLayout.LayoutParams(-1, dp(72)));
 
-        floatChatControls(header, floatingCard, bottomBarContainer);
+        LinearLayout topComposite = column();
+        topComposite.addView(floatingCard);
+        topComposite.addView(dostPanelContainer);
+        floatChatControls(header, topComposite, bottomBarContainer);
     }
 
     private void startVoiceInput() {
