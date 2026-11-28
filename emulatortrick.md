@@ -1,17 +1,25 @@
 ---
 name: emulatortrick
-description: Open PockoBots' existing Pixel Android emulator in a standalone floating Windows window, preserving app data and the required 4 KB runtime mode.
+description: Open DigitalDost's existing Pixel Android emulator in a standalone floating Windows window, preserving app data and the required 4 KB runtime mode.
 ---
 
 # Open the floating emulator
 
-Use these instructions when the user wants to see the emulator while iterating on PockoBots. This file is the repository-local skill requested by the user; read it directly rather than assuming it is registered in the global skills catalog.
+Use these instructions when the user wants to see the emulator while iterating on DigitalDost. This file is the repository-local skill requested by the user; read it directly rather than assuming it is registered in the global skills catalog.
+
+## Important: Sandboxed agent shells cannot display GUI windows on the user's desktop
+
+When an AI agent runs commands inside an isolated Windows sandbox desktop (`WinSta0\exebox-*`), any GUI window spawned from that shell — even with `-Visible` — lives on the isolated desktop and will **not** appear on the user's screen or taskbar.
+
+- **If you are an agent in an isolated desktop (`exebox-*`):** Do **not** leave a hidden emulator running on `emulator-5554` (it locks the AVD and blocks the user). Stop any sandbox-launched emulator cleanly (`adb -s emulator-5554 shell sync; adb -s emulator-5554 emu kill`), do not attempt to bypass desktop isolation, and provide the user with the exact PowerShell commands below to run in their own Windows terminal.
+- **For the user (in a normal Windows PowerShell terminal):** Running `.\scripts\start-pixel-dev.ps1 -Visible` from your own terminal launches the standalone floating `Pixel_10_Pro_XL` window directly on your visible desktop via `ShellExecute` (without stdout/stderr redirection hiding the window).
 
 ## Start the existing AVD
 
-From the repository root (`C:\AppsNew\pocket-agent`):
+From the repository root (`C:\AppsNew\DigitalDost`):
 
 ```powershell
+cd C:\AppsNew\DigitalDost
 .\scripts\start-pixel-dev.ps1 -Visible
 ```
 
@@ -19,15 +27,16 @@ From its `android` subdirectory, use `..\scripts\start-pixel-dev.ps1 -Visible` i
 
 The helper finds the SDK using `ANDROID_HOME`, falling back to `%LOCALAPPDATA%\Android\Sdk`. Its defaults are the existing AVD `Pixel_10_Pro_XL` and serial `emulator-5554`. It reuses a connected emulator, waits for one already starting, and launches a stopped AVD as a standalone emulator window when `-Visible` is supplied. It does not detach an emulator embedded in Android Studio or foreground an existing window by itself.
 
-The installed experimental Intel image normally boots with 16 KB pages. PockoBots' packaged Linux tools need 4 KB pages on this emulator. The helper checks the running AVD identity and kernel options, and restarts that same AVD with `page_shift=12` if necessary. It preserves user data and disables snapshot loading/saving. Do not use `-wipe-data`, clear app storage, or create a replacement AVD just to show the window.
+The installed experimental Intel image normally boots with 16 KB pages. DigitalDost's packaged Linux tools need 4 KB pages on this emulator. The helper checks the running AVD identity and kernel options, and restarts that same AVD with `page_shift=12` if necessary. It preserves user data and disables snapshot loading/saving. Do not use `-wipe-data`, clear app storage, or create a replacement AVD just to show the window.
 
-## Open PockoBots
+## Open DigitalDost
 
 After the helper reports `Ready`:
 
 ```powershell
 $pixelSdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
 $pixelAdb = Join-Path $pixelSdk 'platform-tools\adb.exe'
+& $pixelAdb -s emulator-5554 reverse tcp:4173 tcp:4173
 & $pixelAdb -s emulator-5554 shell am start --display 0 -n dev.pocket.agent/dev.pocket.agent.BotsActivity
 ```
 
