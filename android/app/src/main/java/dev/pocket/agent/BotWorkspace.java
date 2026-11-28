@@ -131,10 +131,11 @@ final class BotWorkspace {
         content.addView(app.muted("Pair a phone, a computer or a browser to this one. Scan the code with the PockoBots client and it opens the same bots from then on, as long as this phone is running.",13));
         EditText name=app.field(content,"Device name",Build.MODEL,false);
         LinearLayout actions=row();content.addView(actions);
+        LinearLayout list=column();
         app.button(actions,"Pair a new device",()->{
             try{app.requestQuiet("POST","/clients",app.json("name",name.getText().toString().trim()),value->{if(epoch==generation)loadClients(list,epoch);},()->Toast.makeText(app,"That device could not be paired",Toast.LENGTH_LONG).show());}catch(Exception e){app.error(e);}
         },true);
-        LinearLayout list=column();content.addView(list);
+        content.addView(list);
         loadClients(list,epoch);
     }
     /** Reads the paired devices and draws what the owner needs to see. */
@@ -183,7 +184,7 @@ final class BotWorkspace {
         String code=login==null?"":login.optString("code"),url=login==null?"":login.optString("url");
         LinearLayout row=row();list.addView(row);
         if(code.isEmpty()){
-            button(row,"Sign in to Dev Tunnels",()->{
+            app.button(row,"Sign in to Dev Tunnels",()->{
                 try{app.requestQuiet("POST","/clients/login",app.json(),value->{if(epoch==generation)loadClients(list,epoch);},()->Toast.makeText(app,"The sign-in could not be started",Toast.LENGTH_LONG).show());}catch(Exception e){app.error(e);}
             },true);
             list.addView(app.muted("Waiting for the code…",12));
