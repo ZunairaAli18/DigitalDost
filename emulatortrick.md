@@ -53,7 +53,7 @@ Do not use Windows Computer Use, desktop screenshots, mouse/keyboard injection, 
 For requested app UI changes, build the x86_64 debug APK and install it over the existing app, preserving data:
 
 ```powershell
-.\android\gradlew.bat -p android --no-daemon :app:assembleDebug -PruntimeAbi=x86_64
+.\android\gradlew.bat -p android --no-daemon :app:assembleDebug -PruntimeAbi=x86_64 -PenableMobileUse
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; do not install a stale APK.' }
 & $pixelAdb -s emulator-5554 install -r .\android\app\build\outputs\apk\debug\app-debug.apk
 if ($LASTEXITCODE -ne 0) { throw 'APK installation failed.' }
