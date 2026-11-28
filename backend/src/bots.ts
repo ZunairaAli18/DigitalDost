@@ -43,8 +43,42 @@ export class Bots {
     for (const bot of this.records) { bot.avatar ??= "bot"; bot.accent ??= "#3B76FF"; bot.personality ??= ""; bot.lastReadMessageId ??= this.messages.filter(m=>m.botId===bot.id).at(-1)?.id || ""; }
     for (const job of this.jobs) { job.phoneArming = false; }
     for (const job of this.jobs) if (["running", "arming", "waiting"].includes(job.status)) { job.status = "paused"; job.error = "Runtime restarted. Review and resume this task."; }
+    await this.ensureDefaultCompanion();
     await this.persist();
     this.timer = setInterval(() => { void this.tick().catch(e => this.publish({ type: "bot_error", error: this.redact(String(e)) })); }, 1000); this.timer.unref();
+  }
+  async ensureDefaultCompanion() {
+    if (this.records.length > 0) return this.records[0];
+    const id = randomUUID();
+    const session = await this.sessions.create();
+    const dost: Bot = {
+      id,
+      name: "Dost",
+      avatar: "bloub:cercle:sourire",
+      accent: "#007AFF",
+      personality: "Warm, patient, calm, and ultra-clear digital independence companion for older adults and people with disabilities. Speaks plain English and Roman Urdu.",
+      role: "You are Dost (DigitalDost), a patient single-companion assistant helping people complete real phone and web tasks one clear step at a time. Never click final booking, payment, or irreversible confirmation buttons—always hand final confirmation to the user.",
+      memory: "",
+      kind: "unified",
+      projectId: "",
+      sessionId: session.id,
+      enabled: true,
+      effort: "high",
+      allowShell: true,
+      allowUrgent: false,
+      connectors: [],
+      intervalMinutes: 0,
+      heartbeat: "",
+      nextWake: Date.now(),
+      dailyLimit: 0,
+      day: "",
+      runs: 0,
+      created: Date.now(),
+      lastReadMessageId: "",
+    };
+    this.records.push(dost);
+    this.message(id, "system", "Assalam-o-Alaikum! I am Dost, your digital companion. Tell me what you need help with in English or Roman Urdu, or open the Floating Pill to get step-by-step guidance over any app.");
+    return dost;
   }
   private persist() { return this.store.write("bots", { schema: 2, enabled: this.enabled, bots: this.records, jobs: this.jobs, messages: this.messages, alerts: this.alerts, schedules: this.schedules }); }
   private async changed() { await this.persist(); this.publish({ type: "bots", bots: this.list() }); }
