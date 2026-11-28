@@ -312,33 +312,109 @@ object CompoundMessaging {
     }
 
     /**
-     * Displays the accessible companion quick-action menu without MCP/developer clutter.
+     * Displays an app-styled obsidian/porcelain glass modal sheet matching PockoBots UI/UX
+     * for attaching an image, taking a photo, or choosing example requests.
      */
     @JvmStatic
     fun showAttachmentSheet(
         activity: BotsActivity,
+        onAttachImage: ActionCallback,
+        onTakeImage: ActionCallback,
         onQuickPrompt: PromptCallback,
         onClearChat: ActionCallback
     ) {
         val ctx = activity
+        val isDark = AgentStyle.dark
+        val dialog = Dialog(ctx)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        val options = arrayOf(
-            "Helpful Example Requests",
-            "Copy Conversation",
-            "Clear Conversation"
-        )
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = AgentStyle.surface(ctx, if (isDark) 0xF518181B.toInt() else 0xFAFFFFFF.toInt(), 24, true)
+            setPadding(dp(ctx, 18), dp(ctx, 18), dp(ctx, 18), dp(ctx, 14))
+            elevation = dp(ctx, 16).toFloat()
+        }
 
-        AlertDialog.Builder(ctx)
-            .setTitle("Dost Actions")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showQuickPromptDialog(activity, onQuickPrompt)
-                    1 -> activity.copyConversation()
-                    2 -> onClearChat.run()
+        val heading = TextView(ctx).apply {
+            text = "Add to Dost"
+            textSize = AgentStyle.scaled(18f)
+            typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+            letterSpacing = -0.04f
+            setTextColor(AgentStyle.TEXT)
+            setPadding(dp(ctx, 4), 0, dp(ctx, 4), dp(ctx, 12))
+        }
+        card.addView(heading)
+
+        fun addSheetOption(label: String, subtitle: String, primary: Boolean, action: () -> Unit) {
+            val btn = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                isClickable = true
+                isFocusable = true
+                minimumHeight = dp(ctx, 54)
+                setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
+                background = AgentStyle.surface(
+                    ctx,
+                    if (primary) AgentStyle.BLUE else (if (isDark) 0xFF27272A.toInt() else 0xFFF1F5F9.toInt()),
+                    16,
+                    !primary
+                )
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            val titleView = TextView(ctx).apply {
+                text = label
+                textSize = AgentStyle.scaled(15f)
+                typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+                letterSpacing = -0.04f
+                setTextColor(if (primary) Color.WHITE else AgentStyle.TEXT)
+            }
+            btn.addView(titleView)
+            if (subtitle.isNotEmpty()) {
+                val subView = TextView(ctx).apply {
+                    text = subtitle
+                    textSize = AgentStyle.scaled(12f)
+                    typeface = AgentStyle.font(ctx)
+                    letterSpacing = -0.03f
+                    setTextColor(if (primary) 0xDDFFFFFF.toInt() else AgentStyle.MUTED)
+                }
+                btn.addView(subView)
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(ctx, 8)
+            }
+            card.addView(btn, lp)
+        }
+
+        addSheetOption("Attach image", "Choose a screenshot or photo from your phone", true) { onAttachImage.run() }
+        addSheetOption("Take image", "Use your camera to capture what is in front of you", false) { onTakeImage.run() }
+        addSheetOption("Example requests", "Try English & Roman Urdu commands", false) { showQuickPromptDialog(activity, onQuickPrompt) }
+        addSheetOption("Copy conversation", "", false) { activity.copyConversation() }
+        addSheetOption("Clear messages", "", false) { onClearChat.run() }
+
+        val cancel = TextView(ctx).apply {
+            text = "Cancel"
+            textSize = AgentStyle.scaled(14f)
+            typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+            setTextColor(AgentStyle.MUTED)
+            gravity = Gravity.CENTER
+            minimumHeight = dp(ctx, 48)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        card.addView(cancel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        dialog.setContentView(card)
+        dialog.window?.let { win ->
+            win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            win.setDimAmount(0.45f)
+            win.setLayout((ctx.resources.displayMetrics.widthPixels * 0.90).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            win.setGravity(Gravity.BOTTOM)
+        }
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.show()
     }
 
     private fun showQuickPromptDialog(activity: BotsActivity, onSelect: PromptCallback) {
