@@ -548,7 +548,7 @@ test("Express API /api/dost/* endpoints and single Dost companion auto-bootstrap
     assert.equal(stopJson.pendingApproval, null);
   } finally {
     await runtime.close();
-    server.close();
-    rmSync(dir, { recursive: true, force: true });
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch {}
   }
 });
