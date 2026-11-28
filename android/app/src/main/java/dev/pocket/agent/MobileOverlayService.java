@@ -560,11 +560,6 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             surface.setOnClickListener(v -> { if (!expanded) toggle(); });
 
             if (expanded) {
-                modeRow = new LinearLayout(this);
-                modeRow.setGravity(Gravity.CENTER_VERTICAL);
-                modeRow.setPadding(0, dp(6), 0, dp(4));
-                surface.addView(modeRow);
-
                 logScroll = new ScrollView(this);
                 logScroll.setNestedScrollingEnabled(true);
                 logScroll.setFillViewport(false);
@@ -667,7 +662,6 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             detail.setVisibility(View.GONE);
 
             if (expanded) {
-                renderModes();
                 renderQuickActions();
                 String chatSig = buildFloatingChatSignature();
                 if (!bodySignature.equals(chatSig)) {
@@ -689,18 +683,6 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             }
         }
         sizePanel();
-    }
-
-    private void renderModes() {
-        if (modeRow == null) return;
-        modeRow.removeAllViews();
-        JSONObject prefs = dostState.optJSONObject("accessibilityPreferences");
-        String current = prefs == null ? "show_me" : prefs.optString("assistMode", "show_me");
-        String[][] modes = {{"show_me", "Show me"}, {"do_this_step", "Do this step"}, {"let_me_try", "Let me try"}};
-        for (String[] m : modes) {
-            boolean active = m[0].equals(current);
-            pillButton(modeRow, m[1], () -> setAssistMode(m[0]), active, active ? AgentStyle.BLUE : 0xff27272a);
-        }
     }
 
     private void renderQuickActions() {
