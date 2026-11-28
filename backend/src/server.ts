@@ -27,6 +27,9 @@ import {Previews} from './previews.js';
 import {Webhooks} from './webhooks.js';
 import {BackupModel} from './backup-model.js';
 import { testConnection } from "./models.js";
+import { ArtemisBridge } from "./artemis.js";
+import { ArtemisScreenPort } from "./dost/screen-port.js";
+import { DostOrchestrator } from "./dost/orchestrator.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -93,6 +96,9 @@ export async function createApp(options: {
   await sessions.init();
   const mobile = new MobileTasks(store, () => backup.current(settings), token, publish, options.mobileBridgeBase);
   await mobile.init();
+  const dostPort = new ArtemisScreenPort(new ArtemisBridge(token, options.mobileBridgeBase));
+  const dost = new DostOrchestrator(store, dostPort, dostPort, publish);
+  await dost.init();
   const previews=new Previews(store);await previews.init();
   const browserBridge = new BrowserBridge(token, options.browserBridgeBase);
   const bots = new Bots(store, projects, sessions, mobile, connectors, publish, text => backup.redact(connectors.redact(settings.apiKey ? text.split(settings.apiKey).join("[redacted]") : text)),previews, browserBridge);
@@ -194,6 +200,7 @@ export async function createApp(options: {
       mobileTasks: mobile.list(),
       groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(),
       webhooks: webhooks.getConfig(port),
+      dost: dost.getState(),
     });
   });
   app.get("/api/events", (req, res) => {
@@ -479,6 +486,51 @@ export async function createApp(options: {
     processes.stop(req.params.id);
     res.json({ ok: true });
   });
+  // DigitalDost 5-Agent Companion API (backed by live ARTEMIS ScreenObserver/ScreenExecutor)
+  app.get("/api/dost/state", (_req, res) => {
+    res.type("json").send(redact(dost.getState()));
+  });
+  app.post("/api/dost/request", async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text : "";
+    res.type("json").send(redact(await dost.submitRequest(text)));
+  });
+  app.post("/api/dost/observe", async (_req, res) => {
+    res.type("json").send(redact(await dost.observeAndDecide()));
+  });
+  app.post("/api/dost/user-done", async (_req, res) => {
+    res.type("json").send(redact(await dost.observeAndDecide()));
+  });
+  app.post("/api/dost/approve", async (req, res) => {
+    const approvalId = typeof req.body?.approvalId === "string" ? req.body.approvalId : undefined;
+    res.type("json").send(redact(await dost.approvePending(approvalId)));
+  });
+  app.post("/api/dost/decline", async (req, res) => {
+    const approvalId = typeof req.body?.approvalId === "string" ? req.body.approvalId : undefined;
+    res.type("json").send(redact(await dost.declinePending(approvalId)));
+  });
+  app.post("/api/dost/stop", async (_req, res) => {
+    res.type("json").send(redact(await dost.stop()));
+  });
+  app.post("/api/dost/cancel", async (_req, res) => {
+    res.type("json").send(redact(await dost.cancelGoal()));
+  });
+  app.post("/api/dost/repeat", async (_req, res) => {
+    res.type("json").send(redact(await dost.repeat()));
+  });
+  app.post("/api/dost/back", async (_req, res) => {
+    res.type("json").send(redact(await dost.back()));
+  });
+  app.put("/api/dost/preferences", async (req, res) => {
+    const patch: Record<string, unknown> = {};
+    if (typeof req.body?.readAloud === "boolean") patch.readAloud = req.body.readAloud;
+    if (typeof req.body?.largerText === "boolean") patch.largerText = req.body.largerText;
+    if (typeof req.body?.oneStepAtATime === "boolean") patch.oneStepAtATime = req.body.oneStepAtATime;
+    if (typeof req.body?.developerTrace === "boolean") patch.developerTrace = req.body.developerTrace;
+    if (["show_me", "do_this_step", "let_me_try"].includes(req.body?.assistMode)) {
+      patch.assistMode = req.body.assistMode;
+    }
+    res.type("json").send(redact(await dost.updatePreferences(patch as any)));
+  });
   app.use(
     express.static(
       options.webDir ||
@@ -506,6 +558,7 @@ export async function createApp(options: {
     sessions,
     processes,
     mobile,
+    dost,
     bots, groups, connectors, webhooks,
     close: async () => {
       await groups.close(); await bots.close(); await connectors.close();
