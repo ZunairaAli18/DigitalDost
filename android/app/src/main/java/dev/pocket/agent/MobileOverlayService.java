@@ -50,7 +50,8 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private EditText answer;
     private float startX, startY;
     private int windowX, windowY;
-    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "";
+    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "", pendingUserEcho = "";
+    private long pendingUserEchoAt = 0L;
     private JSONObject botState = new JSONObject();
     private LinearLayout header, captions, meta, logs, modeRow, approvalBox, quickRow, safetyRow, controls;
     private TextView heading, detail, questionLabel;
@@ -876,12 +877,16 @@ public class MobileOverlayService extends Service implements DostOfflineControll
 
     private String buildFloatingChatSignature() {
         JSONArray messages = botState.optJSONArray("messages");
+        JSONArray jobs = botState.optJSONArray("jobs");
         JSONObject session = botState.optJSONObject("session");
         String stream = "";
-        if (session != null && session.optJSONObject("streaming") != null) {
-            stream = session.optJSONObject("streaming").toString();
+        String progress = "";
+        if (session != null) {
+            if (session.optJSONObject("streaming") != null) stream = session.optJSONObject("streaming").toString();
+            if (session.optJSONObject("progress") != null) progress = session.optJSONObject("progress").toString();
         }
-        return (messages == null ? "" : messages.toString()) + "|" + stream + "|" + panelText();
+        return (messages == null ? "" : messages.toString()) + "|" + (jobs == null ? "" : jobs.toString())
+            + "|" + stream + "|" + progress + "|" + pendingUserEcho + "|" + offline.isRunning() + "|" + panelText();
     }
 
     private void renderFloatingChatBubbles() {
@@ -889,35 +894,75 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         logs.removeAllViews();
 
         String lastBotMsg = "";
+        String lastUserMsg = "";
         JSONArray messages = botState.optJSONArray("messages");
         if (messages != null && messages.length() > 0) {
             int start = Math.max(0, messages.length() - 12);
             for (int i = start; i < messages.length(); i++) {
                 JSONObject m = messages.optJSONObject(i);
                 if (m == null) continue;
+                String role = m.optString("role", "");
+                if ("toolResult".equals(role)) {
+                    String toolName = m.optString("toolName", "tool");
+                    String toolOut = m.optString("text", "").trim();
+                    addFloatingToolChip("Tool · " + toolName, toolOut);
+                    continue;
+                }
+                JSONArray parts = m.optJSONArray("content");
+                StringBuilder partTools = new StringBuilder();
+                if (parts != null) {
+                    for (int j = 0; j < parts.length(); j++) {
+                        JSONObject p = parts.optJSONObject(j);
+                        if (p != null && "toolCall".equals(p.optString("type"))) {
+                            if (partTools.length() > 0) partTools.append("\n");
+                            partTools.append("→ ").append(p.optString("name"));
+                        }
+                    }
+                }
                 String msgText = m.optString("text", "").trim();
-                if (msgText.isEmpty()) continue;
-                boolean isUser = "user".equals(m.optString("role"));
-                addFloatingBubble(msgText, isUser);
-                if (!isUser) lastBotMsg = msgText;
+                boolean isUser = "user".equals(role);
+                if (!msgText.isEmpty()) {
+                    addFloatingBubble(msgText, isUser);
+                    if (isUser) lastUserMsg = msgText;
+                    else lastBotMsg = msgText;
+                }
+                if (partTools.length() > 0) {
+                    addFloatingToolChip("Tools used", partTools.toString());
+                }
             }
-        } else {
+        } else if (pendingUserEcho.isEmpty()) {
             String fallback = panelText();
             addFloatingBubble(fallback, false);
             lastBotMsg = fallback == null ? "" : fallback.trim();
         }
 
-        // Live streaming LLM text if currently generating
+        if (!pendingUserEcho.isEmpty()) {
+            if (pendingUserEcho.equals(lastUserMsg) || System.currentTimeMillis() - pendingUserEchoAt > 15000L) {
+                pendingUserEcho = "";
+            } else {
+                addFloatingBubble(pendingUserEcho, true);
+            }
+        }
+
+        // Live streaming LLM text & tool calls if currently generating
         JSONObject session = botState.optJSONObject("session");
         if (session != null && session.optJSONObject("streaming") != null) {
             JSONArray parts = session.optJSONObject("streaming").optJSONArray("content");
             StringBuilder sb = new StringBuilder();
+            StringBuilder toolSb = new StringBuilder();
             if (parts != null) {
                 for (int i = 0; i < parts.length(); i++) {
                     JSONObject p = parts.optJSONObject(i);
-                    if (p != null && "text".equals(p.optString("type"))) sb.append(p.optString("text"));
+                    if (p == null) continue;
+                    String pType = p.optString("type");
+                    if ("text".equals(pType)) sb.append(p.optString("text"));
+                    else if ("toolCall".equals(pType)) {
+                        if (toolSb.length() > 0) toolSb.append("\n");
+                        toolSb.append("→ ").append(p.optString("name"));
+                    }
                 }
             }
+            if (toolSb.length() > 0) addFloatingToolChip("Using tool", toolSb.toString());
             if (sb.length() > 0) addFloatingBubble(sb.toString(), false);
         } else if (offline.isActive()) {
             String statusText = offline.getStatus() == null ? "" : offline.getStatus().trim();
@@ -925,6 +970,72 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 addFloatingBubble(statusText, false);
             }
         }
+
+        // Thinking & Elapsed Time indicator (matching main chat UI)
+        JSONArray jobs = botState.optJSONArray("jobs");
+        boolean busy = false;
+        long started = System.currentTimeMillis();
+        if (jobs != null) {
+            for (int i = 0; i < jobs.length(); i++) {
+                JSONObject job = jobs.optJSONObject(i);
+                if (job == null) continue;
+                String st = job.optString("status");
+                if ("running".equals(st) || "arming".equals(st) || "waiting".equals(st)) {
+                    busy = true;
+                    started = job.optLong("created", started);
+                    break;
+                }
+            }
+        }
+        if (session != null && session.optJSONObject("progress") != null) {
+            JSONObject prog = session.optJSONObject("progress");
+            started = prog.optLong("started", started);
+            String activeTool = prog.optString("tool", "").trim();
+            if (!activeTool.isEmpty()) {
+                addFloatingToolChip("Running · " + activeTool, prog.optString("summary", ""));
+            }
+        }
+        if (busy || offline.isRunning()) {
+            LinearLayout thinking = new LinearLayout(this);
+            thinking.setOrientation(LinearLayout.HORIZONTAL);
+            thinking.setGravity(Gravity.CENTER_VERTICAL);
+            thinking.setPadding(dp(2), dp(6), dp(2), dp(4));
+            WorkingAvatarView avatar = new WorkingAvatarView(this, avatarBot.length() > 0 ? avatarBot : defaultDostAvatar(), 12);
+            avatar.setWorking(true);
+            thinking.addView(avatar, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            ShimmerTextView work = new ShimmerTextView(this, offline.isRunning() ? "Dost is working offline…" : "Dost is thinking…");
+            work.active(true);
+            work.setPadding(dp(8), 0, dp(8), 0);
+            thinking.addView(work);
+            thinking.addView(new ElapsedTimeView(this, started, System.currentTimeMillis(), true));
+            logs.addView(thinking, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private void addFloatingToolChip(String title, String detailText) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(10), dp(6), dp(10), dp(6));
+        card.setBackground(AgentStyle.surface(this, 0xff1c1c22, 12, true));
+        TextView head = new TextView(this);
+        head.setText("⚙ " + title);
+        head.setTextSize(AgentStyle.scaled(11));
+        head.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+        head.setTextColor(0xffFFCC79);
+        card.addView(head);
+        if (detailText != null && !detailText.trim().isEmpty()) {
+            TextView sub = new TextView(this);
+            String trimmed = detailText.trim();
+            if (trimmed.length() > 140) trimmed = trimmed.substring(0, 140) + "…";
+            sub.setText(trimmed);
+            sub.setTextSize(AgentStyle.scaled(11));
+            sub.setTypeface(AgentStyle.font(this));
+            sub.setTextColor(0xffa1a1aa);
+            card.addView(sub);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(2), dp(3), dp(2), dp(3));
+        logs.addView(card, lp);
     }
 
     private void addFloatingBubble(String message, boolean isUser) {
@@ -996,6 +1107,10 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     }
 
     private void dispatchCommand(String value) {
+        pendingUserEcho = value == null ? "" : value.trim();
+        pendingUserEchoAt = System.currentTimeMillis();
+        bodySignature = "";
+        render();
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
         if (offlineEnabled && offline.canHandleOffline(value)) {
             syncNote("user", value);
