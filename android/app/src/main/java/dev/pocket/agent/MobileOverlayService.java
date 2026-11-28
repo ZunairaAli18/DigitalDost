@@ -1184,7 +1184,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         pendingUserEchoAt = System.currentTimeMillis();
         bodySignature = "";
         render();
-        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
+        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
         if (offlineOnly || (offlineEnabled && offline.canHandleOffline(value))) {
             syncNote("user", value);

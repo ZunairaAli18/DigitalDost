@@ -364,17 +364,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         View dividerOffline = new View(this); dividerOffline.setBackgroundColor(AgentStyle.BORDER);
         menu.addView(dividerOffline, new LinearLayout.LayoutParams(-1, dp(1)));
 
-        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
+        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
         LinearLayout offlineRow = row(); offlineRow.setPadding(dp(10), dp(14), dp(10), dp(14));
         TextView offlineTitle = text("Offline mode (No LLM)", 14);
+        offlineTitle.setPadding(0, 0, dp(8), 0);
+        offlineTitle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         offlineRow.addView(offlineTitle, new LinearLayout.LayoutParams(0, -2, 1));
         TextView offlineBadge = text(offlineOnly ? "ON" : "OFF", 12);
+        offlineBadge.setPadding(0, 0, 0, 0);
         offlineBadge.setTextColor(offlineOnly ? AgentStyle.GREEN : AgentStyle.MUTED);
         offlineBadge.setTypeface(AgentStyle.font(this), Typeface.BOLD);
         offlineRow.addView(offlineBadge);
         menu.addView(offlineRow);
         offlineRow.setOnClickListener(v -> {
-            boolean next = !getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
+            boolean next = !getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
             getSharedPreferences("dost-prefs", 0).edit().putBoolean("offlineOnly", next).apply();
             offlineBadge.setText(next ? "ON" : "OFF");
             offlineBadge.setTextColor(next ? AgentStyle.GREEN : AgentStyle.MUTED);
@@ -1037,7 +1040,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         String value = composer.getText().toString().trim();
         if (value.isEmpty()) return;
         String id = selected;
-        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", false);
+        boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
 
         // Route offline-only or offline system-wide phone commands through DostOfflineController (from fb6d47c)
