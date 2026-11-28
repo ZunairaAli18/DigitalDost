@@ -8,6 +8,8 @@
     "build:android": "node scripts/bundle-backend.mjs",
     "start": "node dist/server.js",
     "test": "tsx --test backend/test/*.test.ts",
+    "test:dost": "tsx --test backend/test/dost-agents.test.ts",
+    "test:portal": "node test-portal/server.mjs",
     "check": "tsc --noEmit",
     "test:ui": "playwright test"
   },
