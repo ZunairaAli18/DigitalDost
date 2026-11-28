@@ -53,6 +53,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private String modelCatalogueProvider = "";
     private Button floatingPillToggleButton;
     private TextView floatingPillStatusText;
+    private LinearLayout dostPanelContainer;
+    private JSONObject dostState = new JSONObject();
+    private String lastSpokenStep = "";
 
     interface Result { void done(Object value) throws Exception; }
 
@@ -282,12 +285,18 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                     selected = resolvedId;
                     state = next;
                     detail = nextDetail;
+                    JSONObject fetchedDost = next.optJSONObject("dost");
+                    if (fetchedDost != null) {
+                        dostState = fetchedDost;
+                        maybeSpeakStep(fetchedDost);
+                    }
                     if (!next.optBoolean("botEngineEnabled")) request("PUT", "/bots/engine", json("enabled", true), v -> {});
-                    String changed = (nextDetail == null ? "" : nextDetail.toString()) + "|" + MobileOverlayService.pinnedFor(selected) + "|" + Settings.canDrawOverlays(this) + "|" + accessibility();
+                    String changed = (nextDetail == null ? "" : nextDetail.toString()) + "|" + dostState.toString() + "|" + MobileOverlayService.pinnedFor(selected) + "|" + Settings.canDrawOverlays(this) + "|" + accessibility();
                     if (rebuild || selectionChanged || body == null) { shell(); signature = ""; }
                     if (!signature.equals(changed)) {
                         signature = changed;
                         updateFloatingPillBanner();
+                        renderDostPanel();
                         if (screen.equals("Chat") && !selected.isEmpty()) renderThread();
                     }
                     main.postDelayed(poll, 1000);
@@ -525,6 +534,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         composerAction = null;
         floatingPillToggleButton = null;
         floatingPillStatusText = null;
+        dostPanelContainer = null;
         chatBusy = false;
         currentJob = null;
 
@@ -636,10 +646,16 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if (jumpToLatest != null) jumpToLatest.setVisibility(atEnd ? View.GONE : View.VISIBLE);
             if (atEnd) markChatRead();
         });
+        LinearLayout scrollContent = column();
+        dostPanelContainer = column();
+        dostPanelContainer.setPadding(0, dp(4), 0, dp(8));
+        scrollContent.addView(dostPanelContainer);
         thread = column();
         thread.setPadding(0, dp(4), 0, dp(8));
-        chatScroll.addView(thread);
+        scrollContent.addView(thread);
+        chatScroll.addView(scrollContent);
         body.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        renderDostPanel();
 
         // Cupertino bottom composer bar (PockoBots signature UX) + Voice button
         LinearLayout bottomBarContainer = column();
@@ -856,20 +872,165 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         Toast.makeText(this, "Conversation copied", Toast.LENGTH_SHORT).show();
     }
 
+    private void maybeSpeakStep(JSONObject stateObj) {
+        JSONObject g = stateObj.optJSONObject("currentGuidance");
+        if (g == null) return;
+        String spoken = g.optString("spokenSummary", g.optString("stepSummary", "")).trim();
+        if (!spoken.isEmpty() && !spoken.equals(lastSpokenStep)) {
+            lastSpokenStep = spoken;
+            DostSpeech.speak(this, spoken, false);
+        }
+    }
+
+    private void dostAction(String method, String path, JSONObject payload) {
+        request(method, path, payload == null ? json() : payload, v -> {
+            if (v instanceof JSONObject) {
+                dostState = (JSONObject) v;
+                maybeSpeakStep(dostState);
+                renderDostPanel();
+            }
+            refresh(false);
+        });
+    }
+
+    private void renderDostPanel() {
+        if (dostPanelContainer == null || !screen.equals("Chat")) return;
+        dostPanelContainer.removeAllViews();
+
+        JSONObject prefs = dostState.optJSONObject("accessibilityPreferences");
+        String currentMode = prefs == null ? "show_me" : prefs.optString("assistMode", "show_me");
+
+        // Assistance Mode Switcher (Show me | Do this step | Let me try)
+        LinearLayout modeSegment = AgentStyle.segment(this);
+        String[][] modes = {{"show_me", "Show me"}, {"do_this_step", "Do this step"}, {"let_me_try", "Let me try"}};
+        for (String[] m : modes) {
+            Button b = button(modeSegment, m[1], () -> dostAction("PUT", "/dost/preferences", json("assistMode", m[0])), false);
+            b.setTextSize(AgentStyle.scaled(12));
+            b.setContentDescription("Assistance mode: " + m[1]);
+            AgentStyle.selected(b, m[0].equals(currentMode));
+            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
+        }
+        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(-1, -2);
+        segLp.setMargins(0, dp(4), 0, dp(8));
+        dostPanelContainer.addView(modeSegment, segLp);
+
+        JSONObject guidance = dostState.optJSONObject("currentGuidance");
+        JSONObject pending = dostState.optJSONObject("pendingApproval");
+        boolean active = dostState.optBoolean("active", false);
+        String status = dostState.optString("status", "idle");
+
+        if (active || guidance != null) {
+            LinearLayout card = column();
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            AgentStyle.card(card);
+            card.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+
+            TextView badge = muted("DOST STEP GUIDE · " + status.toUpperCase(Locale.ROOT).replace('_', ' '), 11);
+            badge.setPadding(0, 0, 0, dp(4));
+            card.addView(badge);
+
+            String stepText = guidance == null ? "Ready to assist." : guidance.optString("stepSummary", "Ready to assist.");
+            TextView stepView = text(stepText, 15);
+            stepView.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            stepView.setPadding(0, dp(2), 0, dp(6));
+            card.addView(stepView);
+
+            if (pending != null && "pending".equals(pending.optString("status"))) {
+                JSONObject action = pending.optJSONObject("action");
+                String approvalId = pending.optString("approvalId");
+                String summary = action == null ? "Approve step" : action.optString("plainLanguageSummary", action.optString("targetLabel"));
+                LinearLayout approveBox = column();
+                approveBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+                approveBox.setBackground(AgentStyle.surface(this, AgentStyle.dark ? 0xff1e293b : 0xffeef2ff, 14, true));
+                approveBox.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+                approveBox.addView(text("Approval required: " + summary, 13));
+                LinearLayout approveRow = row();
+                Button approveBtn = button(approveRow, "Approve", () -> {
+                    MobileAccess.syncToken(this);
+                    MobileAccess.authorize(true);
+                    dostAction("POST", "/dost/approve", json("approvalId", approvalId));
+                }, true);
+                approveBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                Button declineBtn = button(approveRow, "Decline", () -> dostAction("POST", "/dost/decline", json("approvalId", approvalId)), false);
+                declineBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                approveBox.addView(approveRow);
+                card.addView(approveBox);
+            }
+
+            // Always-reachable safety controls: Repeat | Back | Cancel | Stop
+            LinearLayout safetyRow = row();
+            safetyRow.setPadding(0, dp(8), 0, 0);
+            Button repeatBtn = button(safetyRow, "Repeat", () -> {
+                String spoken = guidance == null ? stepText : guidance.optString("spokenSummary", stepText);
+                DostSpeech.speak(this, spoken, true);
+                dostAction("POST", "/dost/repeat", json());
+            }, false);
+            repeatBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            Button backBtn = button(safetyRow, "Back", () -> dostAction("POST", "/dost/back", json()), false);
+            backBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            Button cancelBtn = button(safetyRow, "Cancel", () -> {
+                MobileAccess.authorize(false);
+                dostAction("POST", "/dost/cancel", json());
+            }, false);
+            cancelBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            Button stopBtn = button(safetyRow, "Stop", () -> {
+                MobileAccess.authorize(false);
+                DostSpeech.stop();
+                dostAction("POST", "/dost/stop", json());
+            }, true);
+            stopBtn.setBackground(AgentStyle.surface(this, AgentStyle.RED, 22, false));
+            stopBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            card.addView(safetyRow);
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+            clp.setMargins(0, 0, 0, dp(8));
+            dostPanelContainer.addView(card, clp);
+        }
+
+        // Optional Developer Trace view (visible ONLY when toggled on in Settings)
+        if (getSharedPreferences("dost-prefs", 0).getBoolean("developerTrace", false)) {
+            JSONArray trace = dostState.optJSONArray("developerTrace");
+            LinearLayout traceCard = column();
+            traceCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+            AgentStyle.card(traceCard);
+            TextView traceTitle = text("Developer Trace (5-Agent Decisions)", 13);
+            traceTitle.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            traceCard.addView(traceTitle);
+            if (trace == null || trace.length() == 0) {
+                traceCard.addView(muted("No agent decisions recorded yet. Send a request or open the Floating Pill over an app.", 12));
+            } else {
+                int start = Math.max(0, trace.length() - 8);
+                for (int i = start; i < trace.length(); i++) {
+                    JSONObject entry = trace.optJSONObject(i);
+                    if (entry == null) continue;
+                    String line = "[" + entry.optString("agent") + "] " + entry.optString("action") + " -> " + entry.optString("outputSummary");
+                    if (!entry.optString("approvalStatus").isEmpty()) line += " (approval=" + entry.optString("approvalStatus") + ")";
+                    traceCard.addView(muted(line, 11));
+                }
+            }
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+            tlp.setMargins(0, 0, 0, dp(8));
+            dostPanelContainer.addView(traceCard, tlp);
+        }
+    }
+
     private void send() {
         String value = composer.getText().toString().trim();
         if (value.isEmpty() || selected.isEmpty()) return;
+        String id = selected;
         JSONObject s = state.optJSONObject("settings");
-        if (s != null && s.optString("executionProvider", "byok").equals("byok") && !s.optBoolean("hasActiveKey", s.optBoolean("hasKey"))) {
-            new AlertDialog.Builder(this)
-                .setTitle("Connect your model")
-                .setMessage("Save your BYOK key or sign in to a subscription in Settings before sending chat tasks. Your message will be kept.")
-                .setPositiveButton("Open Settings", (d, n) -> showScreen("Settings"))
-                .setNegativeButton("Cancel", null)
-                .show();
+        boolean hasModel = s != null && (!s.optString("executionProvider", "byok").equals("byok") || s.optBoolean("hasActiveKey", s.optBoolean("hasKey")));
+
+        // Always update the 5-agent DigitalDost Intent + Session state immediately
+        dostAction("POST", "/dost/request", json("text", value));
+
+        if (!hasModel) {
+            // Still works offline / without cloud key for bilingual intent parsing & live screen guidance!
+            if (composer != null) { composer.setText(""); if (chatScroll != null) chatScroll.latest(); }
+            draft = "";
+            getSharedPreferences("bot-chats", 0).edit().remove("draft-" + id).apply();
             return;
         }
-        String id = selected;
         request("POST", "/bots/" + id + "/messages", json("text", replyQuote.isEmpty() ? value : replyQuote + "\n\n" + value), v -> {
             replyQuote = "";
             if (replyBanner != null) { replyBanner.setVisibility(View.GONE); replyBanner.removeAllViews(); }
