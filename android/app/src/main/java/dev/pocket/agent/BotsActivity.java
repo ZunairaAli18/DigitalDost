@@ -57,6 +57,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private JSONObject dostState = new JSONObject();
     private String lastSpokenStep = "";
     private String pendingAttachmentLabel = "";
+    private TextView floatingHintTag;
     private DostOfflineController offline;
     private final DostOfflineController.Listener offlineListener = () -> {
         if (!isDestroyed() && screen.equals("Chat")) renderDostPanel();
@@ -330,8 +331,16 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             ? new Intent(this, MobileOverlayService.class).setAction("close")
             : new Intent(this, MobileOverlayService.class).putExtra("botId", selected).putExtra("expand", true));
         Toast.makeText(this, pinned ? "Floating Dost pill dismissed" : "Floating Dost pill is now active over other apps", Toast.LENGTH_SHORT).show();
+        if (floatingHintTag != null) {
+            floatingHintTag.setVisibility(pinned ? View.VISIBLE : View.GONE);
+        }
         // Update state without tearing down the chat view hierarchy (prevents blank-screen flash)
-        main.postDelayed(() -> refresh(false), 200);
+        main.postDelayed(() -> {
+            if (floatingHintTag != null) {
+                floatingHintTag.setVisibility(MobileOverlayService.pinnedFor(selected) ? View.GONE : View.VISIBLE);
+            }
+            refresh(false);
+        }, 200);
     }
 
     private void chatOptions(View anchor) {
@@ -602,6 +611,23 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             }
         }
         page.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
+        if (chatScreen) {
+            TextView tag = new TextView(this);
+            tag.setText("↑ Click to enable your always-on assistant");
+            tag.setTextSize(AgentStyle.scaled(11));
+            tag.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            tag.setTextColor(AgentStyle.dark ? 0xffFFCC79 : 0xff92400E);
+            tag.setBackground(AgentStyle.surface(this, AgentStyle.dark ? 0xff262015 : 0xffFEF3C7, 12, true));
+            tag.setPadding(dp(10), dp(4), dp(10), dp(4));
+            tag.setOnClickListener(v -> toggleFloatingBot());
+            tag.setVisibility(MobileOverlayService.pinnedFor(selected) ? View.GONE : View.VISIBLE);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+            tlp.setMargins(0, dp(2), 0, dp(4));
+            page.addView(tag, tlp);
+            floatingHintTag = tag;
+        } else {
+            floatingHintTag = null;
+        }
 
         body = column();
         page.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
