@@ -1,28 +1,32 @@
 package dev.pocket.agent;
 
+import android.Manifest;
 import android.app.*;
 import android.animation.ValueAnimator;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.os.*;
 import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.File;
+import java.util.*;
 import java.util.concurrent.*;
 
 /**
- * Floating DigitalDost Companion Pill adapted directly from PockoBots' MobileOverlayService.
- * Preserves the obsidian glass pill, draggable mascot avatar, live shimmer/clock, and ARTEMIS
- * pass-through suspension, while adding DigitalDost's accessible 5-agent controls:
- * - Assistance modes (Show me / Do this step / Let me try) switchable mid-task
- * - Explicit Approve / Decline for single proposed actions
- * - Always-reachable Repeat / Back / Cancel / Stop safety controls
- * - Target highlight overlay + Read Aloud TTS + optional Developer Trace
+ * Floating DigitalDost Companion Pill combining:
+ * - PockoBots' obsidian glass floating pill, draggable mascot, live shimmer, and ARTEMIS pass-through
+ * - DigitalDost's original amber speech-bubble MascotDrawable (from fb6d47c)
+ * - Offline system-wide Dost mode (DostOfflineController: open apps, dialer, read screen, scroll, safe taps, voice)
+ * - Online/5-Agent Backend mode (/api/dost/*: bilingual appointment guidance, BYOK/BYOS)
  */
-public class MobileOverlayService extends Service {
+public class MobileOverlayService extends Service implements DostOfflineController.Listener {
     public static volatile String activeTask = "";
     private static volatile MobileOverlayService instance;
 
@@ -34,29 +38,28 @@ public class MobileOverlayService extends Service {
     private WindowManager.LayoutParams layout;
     private LinearLayout surface;
     private DostHighlightOverlay highlightOverlay;
+    private DostOfflineController offline;
+    private SpeechRecognizer recognizer;
 
     private AgentApi api;
     private JSONObject task = new JSONObject();
     private JSONObject dostState = new JSONObject();
     private String id = "", draft = "";
-    private boolean expanded, attached, closing, suspended, pinned, sending, built, renderedCircle;
+    private boolean expanded, attached, closing, suspended, pinned, sending, built, renderedCircle, listening;
     private EditText answer;
     private float startX, startY;
     private int windowX, windowY;
     private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "";
     private JSONObject botState = new JSONObject();
-    private LinearLayout header, captions, meta, logs, modeRow, approvalBox, safetyRow, controls;
+    private LinearLayout header, captions, meta, logs, modeRow, approvalBox, quickRow, safetyRow, controls;
     private TextView heading, detail, questionLabel;
     private ScrollView logScroll;
-    private AgentIcon send;
+    private AgentIcon send, mic;
     private int keyboardBottom, beforeKeyboardY = -1;
-    private long clockStart, clockEnd;
-    private boolean clockLive;
     private String builtAvatar = "";
     private long armingUntil;
     private int passThroughRequests;
     private NotificationManager notifications;
-    private ChatMarkdown markdown;
     private WorkingAvatarView botAvatar;
     private JSONObject avatarBot = new JSONObject();
     private ValueAnimator morph;
@@ -65,12 +68,15 @@ public class MobileOverlayService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         instance = this;
-        markdown = new ChatMarkdown(this);
         DostSpeech.init(this);
         highlightOverlay = new DostHighlightOverlay(this);
+        offline = DostOfflineController.get(this);
+        offline.attachHighlight(highlightOverlay);
+        offline.addListener(this);
+
         notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel("mobile-tasks", "DigitalDost Floating Pill", NotificationManager.IMPORTANCE_LOW));
-        startForeground(2, notification("DigitalDost floating pill is ready"));
+        startForeground(2, notification("DigitalDost floating mascot is ready"));
         windows = getSystemService(WindowManager.class);
         layout = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
@@ -98,25 +104,47 @@ public class MobileOverlayService extends Service {
             return insets;
         });
         surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        // Offline mascot works even if backend token/runtime isn't ready yet!
         try {
             api = new AgentApi((String) new JSONTokener(Io.text(new File(getFilesDir(), "state/token.json"))).nextValue());
-        } catch (Exception e) {
-            MobileAccess.authorize(false);
-            stopSelf();
-            return;
+        } catch (Exception ignored) {
+            api = null;
         }
-        polling.scheduleWithFixedDelay(this::poll, 0, 800, TimeUnit.MILLISECONDS);
+        polling.scheduleWithFixedDelay(this::poll, 0, 900, TimeUnit.MILLISECONDS);
     }
 
     int dp(int value) { return AgentStyle.dp(this, value); }
 
+    @Override public void onOfflineStateChanged() {
+        if (closing) return;
+        bodySignature = "";
+        if (offline.isPanelAtTop()) {
+            layout.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            layout.y = dp(48);
+        } else {
+            layout.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        }
+        render();
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            String restored = getSharedPreferences("floating-bot", 0).getString("botId", "");
-            if (restored.isEmpty()) { stopSelf(); return START_NOT_STICKY; }
+            String restored = getSharedPreferences("floating-bot", 0).getString("botId", "dost-offline");
             intent = new Intent(this, MobileOverlayService.class).putExtra("botId", restored);
         }
         String action = intent.getAction();
+        if ("toggle".equals(action)) {
+            if (!attached && Settings.canDrawOverlays(this)) {
+                pinned = true;
+                expanded = true;
+                windows.addView(surface, layout);
+                attached = true;
+                render();
+            } else if (attached) {
+                toggle();
+            }
+            return pinned ? START_STICKY : START_NOT_STICKY;
+        }
         if ("pause".equals(action) || "stop".equals(action)) {
             if ("stop".equals(action)) dostStop();
             else control(action);
@@ -126,20 +154,17 @@ public class MobileOverlayService extends Service {
 
         String owner = intent.getStringExtra("botId");
         if (owner != null && !owner.isEmpty()) {
-            if (!owner.equals(ownerId)) {
-                hideKeyboard(); answer = null; ownerId = owner; id = ""; activeTask = "";
-                task = new JSONObject(); botState = new JSONObject(); avatarBot = new JSONObject(); draft = ""; built = false;
-            }
+            ownerId = owner;
             pinned = true;
             getSharedPreferences("floating-bot", 0).edit().putString("botId", owner).apply();
+        } else if (ownerId.isEmpty()) {
+            ownerId = "dost-offline";
+            pinned = true;
         }
         String next = intent.getStringExtra("taskId");
         if (next != null && !next.equals(id)) {
             String hint = intent.getStringExtra("ownerBotId");
-            if (hint == null || !hint.equals(ownerId)) {
-                hideKeyboard(); answer = null; draft = ""; ownerId = hint == null ? "" : hint;
-                botState = new JSONObject(); avatarBot = new JSONObject(); built = false;
-            }
+            if (hint != null && !hint.isEmpty()) ownerId = hint;
             id = next; activeTask = next; task = new JSONObject();
         }
         if (intent.getBooleanExtra("expand", false)) expanded = true;
@@ -156,7 +181,7 @@ public class MobileOverlayService extends Service {
         Intent open = new Intent(this, BotsActivity.class).putExtra("botId", ownerId);
         Notification.Builder builder = new Notification.Builder(this, "mobile-tasks")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("DigitalDost · Floating Pill")
+            .setContentTitle("DigitalDost · Floating Mascot")
             .setContentText(value)
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
@@ -169,7 +194,7 @@ public class MobileOverlayService extends Service {
 
     public static boolean pinnedFor(String bot) {
         MobileOverlayService service = instance;
-        return service != null && service.pinned && (bot == null || bot.isEmpty() || service.ownerId.equals(bot));
+        return service != null && service.pinned;
     }
 
     static boolean visibleFor(String bot) {
@@ -178,15 +203,19 @@ public class MobileOverlayService extends Service {
     }
 
     private void poll() {
-        if (closing || api == null) return;
+        if (closing) return;
+        if (api == null) {
+            try { api = new AgentApi((String) new JSONTokener(Io.text(new File(getFilesDir(), "state/token.json"))).nextValue()); }
+            catch (Exception ignored) { return; }
+        }
         String selected = id, owner = ownerId;
         try {
             JSONObject mobile = null;
             if (!selected.isEmpty()) {
                 try { mobile = api.get("/mobile/tasks/" + selected); } catch (Exception ignored) {}
             }
-            if (owner.isEmpty() && mobile != null) owner = mobile.optString("ownerBotId");
-            JSONObject state = owner.isEmpty() ? null : api.get("/bots/" + owner);
+            if ((owner.isEmpty() || "dost-offline".equals(owner)) && mobile != null) owner = mobile.optString("ownerBotId");
+            JSONObject state = (owner.isEmpty() || "dost-offline".equals(owner)) ? null : api.get("/bots/" + owner);
             if (state != null && state.optJSONObject("mobileTask") != null) mobile = state.optJSONObject("mobileTask");
             JSONObject fetchedDost = null;
             try { fetchedDost = api.get("/dost/state"); } catch (Exception ignored) {}
@@ -210,33 +239,27 @@ public class MobileOverlayService extends Service {
                     if (!dostActive && !mobileLive() && System.currentTimeMillis() > armingUntil) {
                         MobileAccess.authorize(false);
                     }
-                    maybeSpeakGuidance(nextDost);
-                    updateHighlightFromDost(nextDost);
+                    if (!offline.isActive()) {
+                        maybeSpeakGuidance(nextDost);
+                        updateHighlightFromDost(nextDost);
+                    }
                 }
-                String previous = task.optString("status");
                 if (fetched != null) { task = fetched; id = task.optString("id"); activeTask = id; }
                 else if (identity != null) { task = new JSONObject(); id = ""; activeTask = ""; }
-                if (!mobileLive() && !dostState.optBoolean("active", false) && System.currentTimeMillis() > armingUntil) {
-                    MobileAccess.authorize(false);
-                }
-                if (task.optString("status").equals("waiting") && !previous.equals("waiting") && !expanded) {
-                    expanded = true; built = false;
-                }
                 feedback = "";
                 render();
-                String statusLabel = dostState.optBoolean("active", false)
-                    ? "Dost · " + dostState.optString("status", "ready")
-                    : (busy() ? "Dost is working" : "Dost is ready");
+                String statusLabel = offline.isRunning() ? "Dost is helping offline…"
+                    : (dostState.optBoolean("active", false) ? "Dost · " + dostState.optString("status", "ready") : "Dost mascot is ready");
                 notifications.notify(2, notification(statusLabel));
             });
-        } catch (Exception error) {
-            main.post(() -> { if (!closing) { feedback = "Reconnecting to DigitalDost…"; render(); } });
+        } catch (Exception ignored) {
+            // Silently keep offline mode functional even when backend isn't reachable.
         }
     }
 
     private JSONObject defaultDostAvatar() {
         JSONObject obj = new JSONObject();
-        try { obj.put("name", "Dost"); obj.put("avatar", "bloub:cercle:sourire"); obj.put("accent", "#007AFF"); } catch (Exception ignored) {}
+        try { obj.put("name", "Dost"); obj.put("avatar", "dost:mascot"); obj.put("accent", "#FFCC79"); } catch (Exception ignored) {}
         return obj;
     }
 
@@ -252,15 +275,9 @@ public class MobileOverlayService extends Service {
 
     private void updateHighlightFromDost(JSONObject state) {
         if (highlightOverlay == null) return;
-        if (!state.optBoolean("active", false) || suspended) {
-            highlightOverlay.clear();
-            return;
-        }
+        if (!state.optBoolean("active", false) || suspended) { highlightOverlay.clear(); return; }
         String status = state.optString("status", "idle");
-        if (status.equals("stopped") || status.equals("idle") || status.equals("completed")) {
-            highlightOverlay.clear();
-            return;
-        }
+        if (status.equals("stopped") || status.equals("idle") || status.equals("completed")) { highlightOverlay.clear(); return; }
         JSONObject guidance = state.optJSONObject("currentGuidance");
         JSONObject bounds = guidance == null ? null : guidance.optJSONObject("targetBounds");
         highlightOverlay.show(bounds, suspended);
@@ -270,18 +287,9 @@ public class MobileOverlayService extends Service {
         return !id.isEmpty() && (task.optString("status").equals("running") || task.optString("status").equals("waiting"));
     }
 
-    private JSONObject activeJob() {
-        JSONArray jobs = botState.optJSONArray("jobs");
-        if (jobs != null) for (int i = 0; i < jobs.length(); i++) {
-            JSONObject job = jobs.optJSONObject(i);
-            if (job != null && java.util.Arrays.asList("running", "waiting", "arming", "queued").contains(job.optString("status"))) return job;
-        }
-        return null;
-    }
-
     private boolean busy() {
         String ds = dostState.optString("status", "idle");
-        return mobileLive() || activeJob() != null || ds.equals("observing") || ds.equals("executing");
+        return offline.isRunning() || listening || mobileLive() || ds.equals("observing") || ds.equals("executing");
     }
 
     private void applyGlass() {
@@ -289,11 +297,12 @@ public class MobileOverlayService extends Service {
             android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
             AgentStyle.dark ? new int[]{0xf5141417, 0xf00b0b0d, 0xf518181c} : new int[]{0xf21c1c20, 0xeb151518, 0xf2202025});
         glass.setCornerRadius(dp(28));
-        glass.setStroke(dp(1), 0x33ffffff);
+        glass.setStroke(dp(1), 0x44ffcc79); // Subtle warm-amber glass rim matching Dost mascot
         surface.setBackground(glass);
     }
 
     private void resetToBottomMiddle() {
+        layout.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         layout.x = 0; layout.y = dp(24); beforeKeyboardY = -1;
         if (surface != null && attached) { clampPosition(surface.getWidth(), surface.getHeight()); windows.updateViewLayout(surface, layout); }
     }
@@ -304,7 +313,7 @@ public class MobileOverlayService extends Service {
             answer.clearFocus();
         }
         keyboardBottom = 0;
-        resetToBottomMiddle();
+        if (!offline.isPanelAtTop()) resetToBottomMiddle();
     }
 
     private void toggle() {
@@ -321,7 +330,9 @@ public class MobileOverlayService extends Service {
     private void dismiss() {
         hideKeyboard();
         pinned = false;
+        stopListening();
         DostSpeech.stop();
+        offline.clearSession();
         if (highlightOverlay != null) highlightOverlay.clear();
         getSharedPreferences("floating-bot", 0).edit().remove("botId").apply();
         MobileAccess.authorize(false);
@@ -366,10 +377,12 @@ public class MobileOverlayService extends Service {
     private void dostStop() {
         armingUntil = 0;
         MobileAccess.authorize(false);
+        stopListening();
         DostSpeech.stop();
+        offline.stop();
         if (highlightOverlay != null) highlightOverlay.clear();
         if (mobileLive()) control("stop");
-        dostPost("/dost/stop", new JSONObject(), false);
+        if (api != null) dostPost("/dost/stop", new JSONObject(), false);
     }
 
     private void setAssistMode(String mode) {
@@ -451,7 +464,7 @@ public class MobileOverlayService extends Service {
     private void render() {
         if (surface == null || !attached) return;
         boolean live = busy();
-        boolean circle = pinned && !expanded && !live && !dostState.optBoolean("active", false);
+        boolean circle = pinned && !expanded && !live && !offline.isRunning();
         if (!built || renderedExpanded != expanded || renderedCircle != circle) {
             if (answer != null) draft = answer.getText().toString();
             answer = null;
@@ -466,9 +479,10 @@ public class MobileOverlayService extends Service {
             header.setGravity(Gravity.CENTER_VERTICAL);
             header.setClipChildren(false);
             if (avatarBot.length() == 0) avatarBot = defaultDostAvatar();
-            botAvatar = new WorkingAvatarView(this, avatarBot, 16);
+            botAvatar = new WorkingAvatarView(this, avatarBot, circle ? 22 : 18);
             builtAvatar = avatarBot.toString();
-            header.addView(botAvatar, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            int avatarPx = dp(circle ? 46 : 40);
+            header.addView(botAvatar, new LinearLayout.LayoutParams(avatarPx, avatarPx));
             if (!circle) {
                 captions = new LinearLayout(this);
                 captions.setOrientation(LinearLayout.VERTICAL);
@@ -483,13 +497,13 @@ public class MobileOverlayService extends Service {
                 meta.setPadding(0, dp(2), 0, 0);
                 detail = text("", 11);
                 detail.setTextIsSelectable(false);
-                detail.setTextColor(0xffa1a1aa);
+                detail.setTextColor(0xffffcc79); // Warm amber accent badge
                 detail.setPadding(0, 0, dp(8), 0);
                 meta.addView(detail);
                 captions.addView(meta);
                 header.addView(captions, new LinearLayout.LayoutParams(0, -2, 1));
                 icon(header, expanded ? "down" : "up", expanded ? "Collapse DigitalDost panel" : "Expand DigitalDost panel", this::toggle);
-                if (expanded) icon(header, "close", "Dismiss Floating Dost Pill", this::dismiss);
+                if (expanded) icon(header, "close", "Dismiss Floating Dost Mascot", this::dismiss);
             }
             surface.addView(header);
             header.setOnClickListener(v -> toggle());
@@ -498,21 +512,18 @@ public class MobileOverlayService extends Service {
             surface.setOnClickListener(v -> { if (!expanded) toggle(); });
 
             if (expanded) {
-                // Assistance Mode Switcher (Show me | Do this step | Let me try)
                 modeRow = new LinearLayout(this);
                 modeRow.setGravity(Gravity.CENTER_VERTICAL);
                 modeRow.setPadding(0, dp(6), 0, dp(4));
                 surface.addView(modeRow);
 
-                // Guidance + Status Live Region
                 logScroll = new ScrollView(this);
                 logs = new LinearLayout(this);
                 logs.setOrientation(LinearLayout.VERTICAL);
                 logs.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 logScroll.addView(logs);
-                surface.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(148)));
+                surface.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(132)));
 
-                // Explicit Pending Approval Card (only visible in Do this step when approval is pending)
                 approvalBox = new LinearLayout(this);
                 approvalBox.setOrientation(LinearLayout.VERTICAL);
                 approvalBox.setVisibility(View.GONE);
@@ -525,7 +536,16 @@ public class MobileOverlayService extends Service {
                 questionLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
                 surface.addView(questionLabel);
 
-                // Input Composer
+                // Offline Quick Actions Strip (Read screen | Back | Home | Scroll ↓ | Scroll ↑ | Help)
+                HorizontalScrollView quickScroll = new HorizontalScrollView(this);
+                quickScroll.setHorizontalScrollBarEnabled(false);
+                quickRow = new LinearLayout(this);
+                quickRow.setGravity(Gravity.CENTER_VERTICAL);
+                quickRow.setPadding(0, dp(4), 0, dp(2));
+                quickScroll.addView(quickRow);
+                surface.addView(quickScroll, new LinearLayout.LayoutParams(-1, -2));
+
+                // Composer with Offline Voice Mic + Send
                 LinearLayout composer = new LinearLayout(this);
                 composer.setGravity(Gravity.CENTER_VERTICAL);
                 composer.setPadding(0, dp(6), 0, 0);
@@ -542,17 +562,25 @@ public class MobileOverlayService extends Service {
                 answer.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
                 answer.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
                 composer.addView(answer, new LinearLayout.LayoutParams(0, -2, 1));
+
+                mic = new AgentIcon(this, "mic", "Speak offline command", this::startOfflineVoice);
+                mic.setIconTint(0xffffcc79);
+                mic.setBackground(AgentStyle.surface(this, 0xff27272a, 24, true));
+                LinearLayout.LayoutParams micParams = new LinearLayout.LayoutParams(dp(46), dp(46));
+                micParams.leftMargin = dp(6);
+                composer.addView(mic, micParams);
+
                 send = new AgentIcon(this, "send", "Ask Dost", this::sendMessage);
                 send.setIconTint(0xffffffff);
                 send.setBackground(AgentStyle.surface(this, AgentStyle.BLUE, 24, false));
-                LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+                LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(46), dp(46));
                 sendParams.leftMargin = dp(6);
                 composer.addView(send, sendParams);
                 surface.addView(composer);
 
                 answer.setOnEditorActionListener((view, action, event) -> {
                     if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEND || action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
-                        sendMessage(); hideKeyboard(); resetToBottomMiddle(); return true;
+                        sendMessage(); hideKeyboard(); return true;
                     }
                     return false;
                 });
@@ -562,7 +590,6 @@ public class MobileOverlayService extends Service {
                     public void afterTextChanged(android.text.Editable v) { main.post(MobileOverlayService.this::sizePanel); }
                 });
 
-                // Always-reachable Safety Bar: Repeat | Back | Cancel | Stop
                 safetyRow = new LinearLayout(this);
                 safetyRow.setGravity(Gravity.CENTER_VERTICAL);
                 safetyRow.setPadding(0, dp(6), 0, 0);
@@ -576,25 +603,22 @@ public class MobileOverlayService extends Service {
         }
 
         if (botAvatar != null) {
-            if (!builtAvatar.equals(avatarBot.toString())) {
-                header.removeView(botAvatar);
-                botAvatar = new WorkingAvatarView(this, avatarBot, 16);
-                header.addView(botAvatar, 0, new LinearLayout.LayoutParams(dp(38), dp(38)));
-                builtAvatar = avatarBot.toString();
-            }
             botAvatar.setWorking(live);
         }
 
         if (!circle) {
-            String dostStatus = dostState.optString("status", "idle");
-            heading.setText(live ? "Dost is checking screen…" : "DigitalDost · " + formatStatus(dostStatus));
+            boolean offlineOn = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
+            String statusTitle = listening ? "Listening…"
+                : offline.isRunning() ? "Dost is working offline…"
+                : offline.isActive() ? "DigitalDost · Offline"
+                : "DigitalDost · " + formatStatus(dostState.optString("status", "idle"));
+            heading.setText(statusTitle);
             ((ShimmerTextView) heading).active(live);
-            JSONArray completed = dostState.optJSONArray("completedSteps");
-            int steps = completed == null ? 0 : completed.length();
-            detail.setText(steps + (steps == 1 ? " step verified" : " steps verified"));
+            detail.setText(offlineOn ? "Offline Mode + 5-Agent Ready" : "BYOK / 5-Agent Mode");
 
             if (expanded) {
                 renderModes();
+                renderQuickActions();
                 String body = panelText();
                 if (!bodySignature.equals(body)) {
                     bodySignature = body;
@@ -606,11 +630,10 @@ public class MobileOverlayService extends Service {
                 }
                 renderApprovalBox();
 
-                JSONObject question = task.optJSONObject("question");
-                String notice = !feedback.isEmpty() ? feedback : question == null ? "" : question.optString("text");
+                String notice = !feedback.isEmpty() ? feedback : "";
                 questionLabel.setText(notice);
                 questionLabel.setVisibility(notice.isEmpty() ? View.GONE : View.VISIBLE);
-                answer.setHint("Ask Dost in English or Roman Urdu…");
+                answer.setHint("e.g. YouTube kholo, screen parho, call Ammi…");
                 send.setEnabled(!sending);
                 send.setAlpha(sending || draft.trim().isEmpty() ? .5f : 1f);
 
@@ -633,9 +656,59 @@ public class MobileOverlayService extends Service {
         }
     }
 
+    private void renderQuickActions() {
+        if (quickRow == null) return;
+        quickRow.removeAllViews();
+        String[][] quick = {
+            {"Read screen", "read screen"}, {"Back", "back"}, {"Home", "home"},
+            {"Scroll ↓", "scroll down"}, {"Scroll ↑", "scroll up"}, {"Help", "help"}
+        };
+        for (String[] q : quick) {
+            Button chip = new Button(this);
+            chip.setText(q[0]);
+            chip.setAllCaps(false);
+            chip.setTextSize(AgentStyle.scaled(11));
+            chip.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            chip.setTextColor(0xfff4f4f5);
+            chip.setMinHeight(dp(40));
+            chip.setMinimumHeight(dp(40));
+            chip.setPadding(dp(12), dp(4), dp(12), dp(4));
+            chip.setStateListAnimator(null);
+            chip.setBackground(AgentStyle.surface(this, 0xff27272a, 14, true));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(dp(3), dp(2), dp(3), dp(2));
+            String cmd = q[1];
+            chip.setOnClickListener(v -> offline.submit(cmd));
+            quickRow.addView(chip, lp);
+        }
+    }
+
     private void renderApprovalBox() {
         if (approvalBox == null) return;
         approvalBox.removeAllViews();
+
+        // 1. Offline multi-step plan approval (from fb6d47c)
+        List<DostCommands.Step> offlinePlan = offline.getPlan();
+        if (!offlinePlan.isEmpty() && !offline.isRunning()) {
+            approvalBox.setVisibility(View.VISIBLE);
+            approvalBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+            approvalBox.setBackground(AgentStyle.surface(this, 0xff1e293b, 16, true));
+            TextView heading = text("I can do this offline:", 13);
+            heading.setTypeface(AgentStyle.font(this), Typeface.BOLD);
+            heading.setTextColor(0xffffcc79);
+            approvalBox.addView(heading);
+            for (int i = 0; i < offlinePlan.size(); i++) {
+                approvalBox.addView(text((i + 1) + ". " + offlinePlan.get(i).describe(), 13));
+            }
+            LinearLayout row = new LinearLayout(this);
+            pillButton(row, "Do it", () -> offline.runPlan(), true, AgentStyle.GREEN);
+            pillButton(row, "Show me", () -> offline.showMe(), false, AgentStyle.BLUE);
+            pillButton(row, "Cancel", () -> offline.cancelPlan(), false, 0xff3f3f46);
+            approvalBox.addView(row);
+            return;
+        }
+
+        // 2. Backend 5-Agent single-step approval
         JSONObject pending = dostState.optJSONObject("pendingApproval");
         if (pending == null || !"pending".equals(pending.optString("status"))) {
             approvalBox.setVisibility(View.GONE);
@@ -665,16 +738,19 @@ public class MobileOverlayService extends Service {
         LinearLayout row1 = largeScale ? new LinearLayout(this) : safetyRow;
         LinearLayout row2 = largeScale ? new LinearLayout(this) : safetyRow;
         pillButton(row1, "Repeat", () -> {
-            JSONObject g = dostState.optJSONObject("currentGuidance");
-            String spoken = g == null ? panelText() : g.optString("spokenSummary", g.optString("stepSummary", panelText()));
+            String spoken = offline.isActive() ? offline.getStatus() : panelText();
             DostSpeech.speak(this, spoken, true);
-            dostPost("/dost/repeat", new JSONObject(), false);
+            if (api != null) dostPost("/dost/repeat", new JSONObject(), false);
         }, false, 0xff27272a);
-        pillButton(row1, "Back", () -> dostPost("/dost/back", new JSONObject(), false), false, 0xff27272a);
+        pillButton(row1, "Back", () -> {
+            if (offline.isActive()) offline.submit("back");
+            else if (api != null) dostPost("/dost/back", new JSONObject(), false);
+        }, false, 0xff27272a);
         pillButton(row2, "Cancel", () -> {
             if (highlightOverlay != null) highlightOverlay.clear();
             MobileAccess.authorize(false);
-            dostPost("/dost/cancel", new JSONObject(), false);
+            offline.cancelPlan();
+            if (api != null) dostPost("/dost/cancel", new JSONObject(), false);
         }, false, 0xff3f3f46);
         pillButton(row2, "Stop", this::dostStop, true, 0xffdc2626);
         if (largeScale) {
@@ -686,10 +762,11 @@ public class MobileOverlayService extends Service {
     private void renderBottomActions() {
         if (controls == null) return;
         controls.removeAllViews();
-        JSONObject prefs = dostState.optJSONObject("accessibilityPreferences");
-        String mode = prefs == null ? "show_me" : prefs.optString("assistMode", "show_me");
-        String observeLabel = "let_me_try".equals(mode) ? "I did this step" : "Check screen";
-        pillButton(controls, observeLabel, () -> dostPost("/dost/observe", new JSONObject(), true), false, 0xff1d4ed8);
+        pillButton(controls, "Read screen", () -> offline.submit("read screen"), false, 0xff1d4ed8);
+        pillButton(controls, "Check 5-Agent", () -> {
+            offline.clearSession();
+            dostPost("/dost/observe", new JSONObject(), true);
+        }, false, 0xff27272a);
         icon(controls, "open", "Open DigitalDost app", () -> startActivity(new Intent(this, BotsActivity.class).putExtra("botId", ownerId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
     }
 
@@ -708,29 +785,35 @@ public class MobileOverlayService extends Service {
 
     private String panelText() {
         StringBuilder out = new StringBuilder();
-        JSONObject guidance = dostState.optJSONObject("currentGuidance");
-        if (guidance != null && !guidance.optString("stepSummary").isEmpty()) {
-            out.append(guidance.optString("stepSummary"));
+        if (offline.isActive()) {
+            out.append(offline.getStatus());
         } else {
-            out.append("Tell Dost what you need in English or Roman Urdu, then tap Check screen over any app or website.");
-        }
-        JSONObject outcome = dostState.optJSONObject("latestActionOutcome");
-        if (outcome != null && !outcome.optString("summary").isEmpty()) {
-            out.append("\n\nLatest result: ").append(outcome.optString("summary"));
+            JSONObject guidance = dostState.optJSONObject("currentGuidance");
+            if (guidance != null && !guidance.optString("stepSummary").isEmpty()) {
+                out.append(guidance.optString("stepSummary"));
+            } else {
+                out.append(offline.getStatus());
+            }
+            JSONObject outcome = dostState.optJSONObject("latestActionOutcome");
+            if (outcome != null && !outcome.optString("summary").isEmpty()) {
+                out.append("\n\nLatest result: ").append(outcome.optString("summary"));
+            }
         }
         boolean showTrace = getSharedPreferences("dost-prefs", 0).getBoolean("developerTrace", false);
         if (showTrace) {
+            List<String> offTrace = offline.getTrace();
+            if (!offTrace.isEmpty()) {
+                out.append("\n\n--- Offline Trace ---");
+                for (int i = Math.max(0, offTrace.size() - 5); i < offTrace.size(); i++) {
+                    out.append("\n").append(offTrace.get(i));
+                }
+            }
             JSONArray trace = dostState.optJSONArray("developerTrace");
             if (trace != null && trace.length() > 0) {
-                out.append("\n\n--- Developer Trace ---");
-                int start = Math.max(0, trace.length() - 4);
-                for (int i = start; i < trace.length(); i++) {
+                out.append("\n\n--- 5-Agent Trace ---");
+                for (int i = Math.max(0, trace.length() - 4); i < trace.length(); i++) {
                     JSONObject e = trace.optJSONObject(i);
-                    if (e != null) {
-                        out.append("\n[").append(e.optString("agent")).append("] ")
-                            .append(e.optString("action")).append(": ")
-                            .append(e.optString("outputSummary"));
-                    }
+                    if (e != null) out.append("\n[").append(e.optString("agent")).append("] ").append(e.optString("action")).append(": ").append(e.optString("outputSummary"));
                 }
             }
         }
@@ -748,10 +831,77 @@ public class MobileOverlayService extends Service {
         String value = answer.getText().toString().trim();
         if (value.isEmpty()) return;
         hideKeyboard();
-        resetToBottomMiddle();
         draft = "";
         answer.setText("");
-        dostPost("/dost/request", jsonObj("text", value), true);
+        dispatchCommand(value);
+    }
+
+    private void dispatchCommand(String value) {
+        boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
+        if (offlineEnabled && offline.canHandleOffline(value)) {
+            offline.submit(value);
+            return;
+        }
+        offline.clearSession();
+        if (api != null) {
+            dostPost("/dost/request", jsonObj("text", value), true);
+        } else {
+            // Fallback to offline parser feedback when backend isn't running
+            offline.submit(value);
+        }
+    }
+
+    // ---------------------------------------------------------------- Offline Voice Input (from fb6d47c)
+
+    private void startOfflineVoice() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            feedback = "Allow microphone in DigitalDost > Settings > Permissions to speak, or type below.";
+            render();
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            feedback = "Voice input isn't available on this phone. Please type your command.";
+            render();
+            return;
+        }
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onResults(Bundle results) {
+                    listening = false;
+                    ArrayList<String> heard = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (heard != null && !heard.isEmpty()) dispatchCommand(heard.get(0));
+                    else { feedback = "I didn't catch that. Try again or type it."; render(); }
+                }
+                @Override public void onError(int error) {
+                    listening = false;
+                    feedback = "Couldn't hear clearly. Try speaking again or type your command.";
+                    render();
+                }
+                @Override public void onReadyForSpeech(Bundle params) {}
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onPartialResults(Bundle partialResults) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+        }
+        DostSpeech.stop();
+        listening = true;
+        feedback = "Listening… speak in English or Roman Urdu";
+        render();
+        recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName()));
+    }
+
+    private void stopListening() {
+        listening = false;
+        if (recognizer != null) {
+            try { recognizer.cancel(); } catch (Exception ignored) {}
+        }
     }
 
     private boolean drag(View view, MotionEvent event) {
@@ -765,13 +915,14 @@ public class MobileOverlayService extends Service {
 
     private void sizePanel() {
         if (surface == null || !attached || closing) return;
+        boolean nonFocusable = !expanded || offline.isRunning();
         layout.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-            | (expanded ? 0 : WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            | (nonFocusable ? WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE : 0)
             | (suspended || passThroughRequests > 0 ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0);
-        int width = renderedCircle ? dp(58) : Math.min(dp(expanded ? 364 : 292), getResources().getDisplayMetrics().widthPixels - dp(20));
+        int width = renderedCircle ? dp(66) : Math.min(dp(expanded ? 364 : 292), getResources().getDisplayMetrics().widthPixels - dp(20));
         if (expanded && logScroll != null) {
-            int available = getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(340);
-            logScroll.getLayoutParams().height = Math.max(dp(64), Math.min(dp(156), available));
+            int available = getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(390);
+            logScroll.getLayoutParams().height = Math.max(dp(56), Math.min(dp(140), available));
             logScroll.requestLayout();
         }
         surface.measure(
@@ -833,6 +984,8 @@ public class MobileOverlayService extends Service {
     @Override public void onDestroy() {
         if (morph != null) morph.cancel();
         closing = true;
+        if (offline != null) offline.removeListener(this);
+        if (recognizer != null) { try { recognizer.destroy(); } catch (Exception ignored) {} recognizer = null; }
         MobileAccess.authorize(false);
         DostSpeech.stop();
         if (highlightOverlay != null) highlightOverlay.clear();
