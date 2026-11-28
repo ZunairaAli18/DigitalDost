@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dost_service_description">Dost shows a floating helper on any screen. When you ask, it reads the buttons and text on the current screen to explain the next step, open apps, go back or home, scroll, type and tap safe buttons. Everything runs offline on this phone. Dost never presses send, pay, delete, call or confirm for you, and never reads password boxes.</string>
+</resources>

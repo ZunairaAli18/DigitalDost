@@ -29,7 +29,58 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         voice = new TextToSpeech(this, status -> speechReady = status == TextToSpeech.SUCCESS);
+        SharedPreferences prefs = getSharedPreferences("dost", MODE_PRIVATE);
+        dost.aloud = prefs.getBoolean("aloud", false);
+        dost.larger = prefs.getBoolean("larger", false);
+        trace = prefs.getBoolean("trace", false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
         render();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        render();
+    }
+
+    private void renderEverywhere() {
+        LinearLayout card = stack();
+        card.setPadding(dp(16), dp(14), dp(16), dp(8));
+        card.setBackground(surface(WHITE, 20));
+        add(column, card);
+        label(card, "Dost everywhere", 24, INK, true);
+        DostService service = DostService.instance;
+        if (service == null) {
+            label(card, "Turn Dost on to get help in any app: open apps, call, go back or home, scroll, read the screen, "
+                + "type and tap buttons. Dost works offline and never presses send, pay, delete, call or confirm for you.",
+                17, INK, false);
+            button(card, "Turn on Dost everywhere", true, this::explainEnable);
+        } else if (service.bubbleVisible()) {
+            label(card, "Dost is on. Tap the mascot on any screen, or use the accessibility button, to ask for help.",
+                17, INK, false);
+            button(card, "Open Dost help now", true, service::openPanel);
+            button(card, "Hide floating mascot", false, () -> { service.hideBubble(); render(); });
+        } else {
+            label(card, "Dost is on, but the floating mascot is hidden.", 17, INK, false);
+            button(card, "Show floating mascot", true, () -> { service.showBubble(); render(); });
+            button(card, "Open Dost help now", false, service::openPanel);
+        }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            button(card, "Allow microphone and contacts", false, () -> requestPermissions(new String[]{
+                android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.READ_CONTACTS}, 2));
+        }
+    }
+
+    private void explainEnable() {
+        new AlertDialog.Builder(this).setTitle("Turn on Dost everywhere")
+            .setMessage("On the next screen choose DigitalDost (it may be under Downloaded apps or Installed apps) and "
+                + "switch it on. Dost reads the current screen only to help you, keeps everything on this phone, "
+                + "never reads password boxes, and leaves sending, paying, deleting, calling and confirming to you.")
+            .setPositiveButton("Open settings", (d, w) -> startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+            .setNegativeButton("Not now", null).show();
     }
 
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -130,6 +181,8 @@ public final class MainActivity extends Activity {
         label(banner, "Demo Mode  /  Simulated appointment portal", 16, WHITE, false);
         add(column, banner);
         helpStatus = null;
+        renderEverywhere();
+        label(column, "Practice: simulated booking", 20, INK, true);
         if (help) showHelp();
         renderPortal();
         button(column, "Demo settings", false, this::settings);
@@ -141,7 +194,7 @@ public final class MainActivity extends Activity {
         dock.setPadding(dp(20), dp(4), dp(20), dp(4));
         if (mascot && !help) {
             Button summon = button(dock, "Ask Dost", true, this::openHelp);
-            summon.setCompoundDrawables(new Mascot(), null, null, null);
+            summon.setCompoundDrawables(new MascotDrawable(dp(34)), null, null, null);
             summon.setCompoundDrawablePadding(dp(12));
         } else {
             button(dock, help ? "Close help" : "Open help", true, () -> {
@@ -349,7 +402,11 @@ public final class MainActivity extends Activity {
                     case 4 -> trace = checked;
                 }
             })
-            .setPositiveButton("Done", (dialog, which) -> refresh(dost::update))
+            .setPositiveButton("Done", (dialog, which) -> {
+                getSharedPreferences("dost", MODE_PRIVATE).edit().putBoolean("aloud", dost.aloud)
+                    .putBoolean("larger", dost.larger).putBoolean("trace", trace).apply();
+                refresh(dost::update);
+            })
             .setNeutralButton("Reset demo", (dialog, which) -> chooseRun())
             .setOnCancelListener(dialog -> render()).show();
     }
@@ -396,33 +453,5 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         if (voice != null) voice.shutdown();
         super.onDestroy();
-    }
-
-    private final class Mascot extends android.graphics.drawable.Drawable {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Mascot() { setBounds(0, 0, dp(34), dp(34)); }
-
-        @Override public void draw(Canvas canvas) {
-            canvas.save();
-            canvas.translate(getBounds().left, getBounds().top);
-            canvas.scale(getBounds().width() / 34f, getBounds().height() / 34f);
-            paint.setColor(0xffffcc79);
-            canvas.drawRoundRect(2, 5, 32, 29, 11, 11, paint);
-            Path tail = new Path();
-            tail.moveTo(8, 25); tail.lineTo(8, 33); tail.lineTo(17, 27); tail.close();
-            canvas.drawPath(tail, paint);
-            paint.setColor(INK);
-            canvas.drawCircle(12, 15, 2, paint);
-            canvas.drawCircle(22, 15, 2, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.7f);
-            canvas.drawArc(13, 16, 21, 23, 15, 150, false, paint);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.restore();
-        }
-
-        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }
