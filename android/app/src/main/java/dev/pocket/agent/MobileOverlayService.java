@@ -46,7 +46,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private JSONObject task = new JSONObject();
     private JSONObject dostState = new JSONObject();
     private String id = "", draft = "";
-    private boolean expanded, attached, closing, suspended, pinned, sending, built, renderedCircle, listening;
+    private boolean expanded, attached, closing, suspended, pinned, sending, built, renderedCircle, listening, wasCollapsedWorking;
     private EditText answer;
     private float startX, startY;
     private int windowX, windowY;
@@ -367,6 +367,8 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         if (expanded) {
             if (offline.isPanelAtTop()) placeExpandedTopCenter();
             else placeExpandedBottomCenter();
+        } else if (busy() || offline.isRunning()) {
+            placeExpandedBottomCenter();
         } else {
             placeCollapsedRightMiddle();
         }
@@ -715,6 +717,17 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             }
         }
         sizePanel();
+        if (!expanded) {
+            boolean workingPill = !circle;
+            if (workingPill && !wasCollapsedWorking) {
+                placeExpandedBottomCenter();
+            } else if (!workingPill && wasCollapsedWorking) {
+                placeCollapsedRightMiddle();
+            }
+            wasCollapsedWorking = workingPill;
+        } else {
+            wasCollapsedWorking = false;
+        }
     }
 
     private void renderQuickActions() {
