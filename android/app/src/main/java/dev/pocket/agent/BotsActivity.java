@@ -899,25 +899,6 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if (dostPanelContainer == null || !screen.equals("Chat")) return;
         dostPanelContainer.removeAllViews();
 
-        JSONObject prefs = dostState.optJSONObject("accessibilityPreferences");
-        String currentMode = prefs == null ? "show_me" : prefs.optString("assistMode", "show_me");
-
-        // Assistance Mode Switcher (Show me | Do this step | Let me try)
-        LinearLayout modeSegment = AgentStyle.segment(this);
-        String[][] modes = {{"show_me", "Show me"}, {"do_this_step", "Do this step"}, {"let_me_try", "Let me try"}};
-        for (String[] m : modes) {
-            Button b = button(modeSegment, m[1], () -> dostAction("PUT", "/dost/preferences", json("assistMode", m[0])), false);
-            b.setTextSize(AgentStyle.scaled(12));
-            b.setContentDescription("Assistance mode: " + m[1]);
-            AgentStyle.selected(b, m[0].equals(currentMode));
-            b.setMinHeight(dp(48));
-            b.setPadding(dp(8), dp(8), dp(8), dp(8));
-            b.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(-1, -2);
-        segLp.setMargins(0, dp(4), 0, dp(8));
-        dostPanelContainer.addView(modeSegment, segLp);
-
         JSONObject guidance = dostState.optJSONObject("currentGuidance");
         JSONObject pending = dostState.optJSONObject("pendingApproval");
         boolean offlineActive = offline != null && offline.isActive();
