@@ -192,6 +192,7 @@ final class BotWorkspace {
         LinearLayout content = scrolling();
         content.addView(app.muted("These preferences apply immediately in both the main app and the floating Dost pill without losing your current step.", 13));
         SharedPreferences prefs = app.getSharedPreferences("dost-prefs", 0);
+        addPrefSwitch(content, "Offline system-wide mode", "Handle English & Roman Urdu phone commands (open apps, call, read screen, scroll, tap safe buttons) 100% offline", prefs.getBoolean("offlineMode", true), on -> app.updateAccessibilityPref("offlineMode", on));
         addPrefSwitch(content, "Read aloud", "Speak guidance, errors, and review summaries using Android speech", prefs.getBoolean("readAloud", false), on -> app.updateAccessibilityPref("readAloud", on));
         addPrefSwitch(content, "Larger text", "Scale text across DigitalDost with clean vertical reflow", prefs.getBoolean("largerText", false), on -> app.updateAccessibilityPref("largerText", on));
         addPrefSwitch(content, "One step at a time", "Hide secondary chat history and show only the current step and primary controls", prefs.getBoolean("oneStepAtATime", false), on -> app.updateAccessibilityPref("oneStepAtATime", on));
