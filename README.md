@@ -1,12 +1,18 @@
 # DigitalDost — Digital Independence for Everyone
 
-DigitalDost is an ultra-accessible Android companion forked and adapted directly from **PockoBots** (`AliSharjeell/PockoBots`) and powered by the on-device **Google ARTEMIS** accessibility helper (`google/artemis`). It combines PockoBots' native obsidian/glass UI, draggable **Floating Dost Pill**, BYOK/BYOS model setup, and on-device runtime with a structured **5-agent guidance loop** designed for older adults and people with disabilities.
+DigitalDost is an ultra-accessible Android companion forked and adapted from **PockoBots** (`AliSharjeell/PockoBots`) and powered by the on-device **Google ARTEMIS** accessibility helper (`google/artemis`). It combines PockoBots' native obsidian/glass UI, draggable **Floating Dost Pill**, amber speech-bubble mascot, on-device offline system-wide control, and BYOS/BYOK model setup with a **5-agent guidance loop** designed for older adults and people with disabilities.
 
 ## Key Capabilities
-- **One Single Companion (`Dost`):** Opens directly into a clean unified chat with the **Floating Dost Pill** launcher prominently at the front of the app—no multi-bot clutter, Marketplace, MCP server screens, or visible terminals/browsers.
-- **5-Agent Screen Companion:** `IntentAgent` (English & Roman Urdu), `ScreenUnderstandingAgent` (live ARTEMIS observation), `GuidanceAgent` (exact visible label coaching), `ExecutionAgent` (single-action explicit approval, staleness guard, never clicks final booking confirmation), and `RecoveryAgent` (form preservation + live alternatives).
-- **Accessible Controls:** Switch mid-task between `Show me`, `Do this step`, and `Let me try`; always-reachable `Repeat`, `Back`, `Cancel`, and `Stop` safety bar; independent `Read aloud` (Android TTS), `Larger text`, `One step at a time`, and optional `Developer trace` toggles; voice + typed input; TalkBack semantics and 48dp+ touch targets.
-- **BYOK & BYOS:** Configure your own OpenAI/Anthropic-compatible API key (BYOK) or vendor subscription CLI (BYOS) in **Settings**.
+- **One Single Companion (`Dost`):** Opens directly into a clean unified **Dost** chat with an `"Ask Dost Anything"` composer, an attach/take image `+` sheet, and a top-left **Floating Dost Pill** launcher (`↑ Click to enable your always-on assistant`).
+- **Offline-First System-Wide Control:** `DostOfflineController` works without internet or LLM calls to open apps, read screens, scroll, navigate Back/Home, open the dialer, and perform safe taps via voice or text. Safe actions execute directly, while sensitive actions (payments, sending, deleting, calling, confirming) always require explicit user approval.
+- **Floating Dost Pill (`MobileOverlayService`):**
+  - Rests collapsed at **right-middle** when idle, moves to **bottom-center** while working, and expands at **bottom-center** with keyboard-aware repositioning.
+  - Displays scrollable **Markdown-formatted** chat bubbles synced with the main app, live **thinking & elapsed time** indicators, **tool-usage** chips, **Enable Artemis / Open Permissions** prompts when permissions are missing, and **Repeat / Back / Cancel / Stop** safety controls that cancel active jobs.
+- **Companion Menu & Controls (Top-Right):**
+  - **Offline mode (No LLM)** toggle (ON by default) to run strictly offline or switch to **BYOS / BYOK** LLM + 5-Agent mode.
+  - **Provider**, **Model**, and **Effort** (`Low`, `Medium`, `High`, `X-High`, `Max (Ultra)`) selectors, plus **Accessibility & Model Settings** and **Clear chat**.
+- **Accessible Onboarding & Persistence:** Prompts for required permissions and background access on startup, shows a red badge on **Settings** when any permission is missing, and preserves Artemis accessibility recognition across app restarts. Independent `Read aloud` (Android TTS), `Larger text`, `One step at a time`, and optional `Developer trace` toggles remain available in **Settings**.
+- **BYOS & BYOK:** Configure **Bring your own subscription** (BYOS) or **Bring your own key** (BYOK) in **Settings**.
 - **No In-App Simulated Demo Mode:** The Android app stays focused on real live assistance. For repeatable testing in Chrome on Android, use the standalone localhost webpage server in `test-portal/`.
 
 ## Quick Links
