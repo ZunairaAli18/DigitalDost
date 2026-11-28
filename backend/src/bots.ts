@@ -54,8 +54,8 @@ export class Bots {
     const dost: Bot = {
       id,
       name: "Dost",
-      avatar: "bloub:cercle:sourire",
-      accent: "#007AFF",
+      avatar: "dost:mascot",
+      accent: "#FFCC79",
       personality: "Warm, patient, calm, and ultra-clear digital independence companion for older adults and people with disabilities. Speaks plain English and Roman Urdu.",
       role: "You are Dost (DigitalDost), a patient single-companion assistant helping people complete real phone and web tasks one clear step at a time. Never click final booking, payment, or irreversible confirmation buttons—always hand final confirmation to the user.",
       memory: "",
