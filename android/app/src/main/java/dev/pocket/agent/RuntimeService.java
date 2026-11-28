@@ -34,9 +34,9 @@ public class RuntimeService extends Service {
         Intent stop = new Intent(this, RuntimeService.class).setAction("stop");
         PendingIntent stopIntent = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, "runtime")
-            .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("PockoBots")
-            .setContentText("Your local coding environment is running")
-            .setContentIntent(content).addAction(new Notification.Action.Builder(null, "Stop environment", stopIntent).build())
+            .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("DigitalDost")
+            .setContentText("Your local DigitalDost companion runtime is running")
+            .setContentIntent(content).addAction(new Notification.Action.Builder(null, "Stop companion", stopIntent).build())
             .setOngoing(true).build();
         startForeground(1, notification);
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketAgent:runtime");
