@@ -180,8 +180,8 @@ final class BotWorkspace {
     private void settingsHome() {
         LinearLayout content = scrolling();
         settingsRow(content, "Accessibility & Companion", "Read aloud, larger text, one step at a time, and developer trace", () -> app.showSettingsPage("Accessibility"), R.drawable.lucide_accessibility);
-        settingsRow(content, "Bring your own key", "Configure your LLM provider, base URL, and API key (BYOK)", () -> app.showSettingsPage("BYOK"), R.drawable.lucide_key_round);
         settingsRow(content, "Bring your own subscription", "Install and sign in to a vendor CLI (BYOS)", () -> app.showSettingsPage("Subscriptions"), R.drawable.lucide_store);
+        settingsRow(content, "Bring your own key", "Configure your LLM provider, base URL, and API key (BYOK)", () -> app.showSettingsPage("BYOK"), R.drawable.lucide_key_round);
         settingsRow(content, "Permissions & background", "Floating pill overlay, ARTEMIS accessibility, and voice data", () -> app.showSettingsPage("Permissions"), R.drawable.lucide_shield_check);
         if (!app.getSharedPreferences("bot-setup", 0).getBoolean("seen-v2", false)) {
             app.button(content, "Continue to Dost", app::completeSetup, true);
