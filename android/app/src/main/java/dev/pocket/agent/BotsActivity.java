@@ -908,7 +908,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             b.setTextSize(AgentStyle.scaled(12));
             b.setContentDescription("Assistance mode: " + m[1]);
             AgentStyle.selected(b, m[0].equals(currentMode));
-            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
+            b.setMinHeight(dp(48));
+            b.setPadding(dp(8), dp(8), dp(8), dp(8));
+            b.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         }
         LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(-1, -2);
         segLp.setMargins(0, dp(4), 0, dp(8));
@@ -958,29 +960,39 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             }
 
             // Always-reachable safety controls: Repeat | Back | Cancel | Stop
-            LinearLayout safetyRow = row();
-            safetyRow.setPadding(0, dp(8), 0, 0);
-            Button repeatBtn = button(safetyRow, "Repeat", () -> {
+            // Reflow cleanly into 2x2 grid at large system or app font scales to prevent word-splitting
+            boolean largeScale = getResources().getConfiguration().fontScale >= 1.3f || AgentStyle.textScale > 1.05f;
+            LinearLayout safetyRow1 = row();
+            safetyRow1.setPadding(0, dp(8), 0, 0);
+            LinearLayout safetyRow2 = largeScale ? row() : safetyRow1;
+            if (largeScale) safetyRow2.setPadding(0, dp(4), 0, 0);
+
+            Button repeatBtn = button(safetyRow1, "Repeat", () -> {
                 String spoken = guidance == null ? stepText : guidance.optString("spokenSummary", stepText);
                 DostSpeech.speak(this, spoken, true);
                 dostAction("POST", "/dost/repeat", json());
             }, false);
+            repeatBtn.setSingleLine(true);
             repeatBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            Button backBtn = button(safetyRow, "Back", () -> dostAction("POST", "/dost/back", json()), false);
+            Button backBtn = button(safetyRow1, "Back", () -> dostAction("POST", "/dost/back", json()), false);
+            backBtn.setSingleLine(true);
             backBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            Button cancelBtn = button(safetyRow, "Cancel", () -> {
+            Button cancelBtn = button(safetyRow2, "Cancel", () -> {
                 MobileAccess.authorize(false);
                 dostAction("POST", "/dost/cancel", json());
             }, false);
+            cancelBtn.setSingleLine(true);
             cancelBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            Button stopBtn = button(safetyRow, "Stop", () -> {
+            Button stopBtn = button(safetyRow2, "Stop", () -> {
                 MobileAccess.authorize(false);
                 DostSpeech.stop();
                 dostAction("POST", "/dost/stop", json());
             }, true);
+            stopBtn.setSingleLine(true);
             stopBtn.setBackground(AgentStyle.surface(this, AgentStyle.RED, 22, false));
             stopBtn.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            card.addView(safetyRow);
+            card.addView(safetyRow1);
+            if (largeScale) card.addView(safetyRow2);
 
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
             clp.setMargins(0, 0, 0, dp(8));
