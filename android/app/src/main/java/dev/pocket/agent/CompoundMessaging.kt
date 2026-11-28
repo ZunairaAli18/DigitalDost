@@ -343,10 +343,12 @@ object CompoundMessaging {
 
     private fun showQuickPromptDialog(activity: BotsActivity, onSelect: PromptCallback) {
         val prompts = arrayOf(
+            "YouTube kholo phir cats search karo",
             "Mujhe next week subah ki appointment chahiye.",
-            "I need a morning appointment next week.",
-            "Guide me step by step on what is on my screen right now.",
-            "Read the errors or options visible on my screen."
+            "Ammi ko call karo",
+            "screen parho",
+            "open Settings",
+            "help"
         )
         AlertDialog.Builder(activity)
             .setTitle("Example Requests")
