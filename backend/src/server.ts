@@ -531,6 +531,10 @@ export async function createApp(options: {
     }
     res.type("json").send(redact(await dost.updatePreferences(patch as any)));
   });
+  app.post("/api/bots/:id/note", async (req, res) => {
+    const role = req.body?.role === "assistant" || req.body?.role === "system" ? req.body.role : "user";
+    res.status(201).json(await bots.recordMessage(req.params.id, role, req.body?.text));
+  });
   app.use(
     express.static(
       options.webDir ||
