@@ -155,8 +155,10 @@ public final class DostOfflineController {
         }
 
         boolean allReadOnly = true;
+        boolean needsApproval = DostCommands.sensitive(request);
         for (DostCommands.Step s : parsed.steps()) {
-            if (!s.readOnly()) { allReadOnly = false; break; }
+            if (!s.readOnly()) allReadOnly = false;
+            if (requiresApproval(s)) needsApproval = true;
         }
         if (allReadOnly) {
             plan = Collections.emptyList();
@@ -168,10 +170,22 @@ public final class DostOfflineController {
             return;
         }
 
+        if (!needsApproval) {
+            log("Execution", "running " + parsed.steps().size() + " safe step(s) directly");
+            runSteps(parsed.steps(), "auto-executed");
+            return;
+        }
+
         plan = parsed.steps();
         plannedPackage = currentPackage();
-        log("Execution", "awaiting approval for " + plan.size() + " step(s) on " + plannedPackage);
+        log("Execution", "awaiting approval for " + plan.size() + " sensitive step(s) on " + plannedPackage);
         setStatus("Shall I do this? Choose Do it, Show me, or Cancel.", true);
+    }
+
+    private static boolean requiresApproval(DostCommands.Step step) {
+        if (step == null) return false;
+        if (step.kind() == DostCommands.Kind.CALL) return true;
+        return DostCommands.sensitive(step.target());
     }
 
     public void runPlan() {
@@ -182,14 +196,18 @@ public final class DostOfflineController {
             setStatus("The screen changed before I started, so I cancelled that. Please ask again.", true);
             return;
         }
-        final List<DostCommands.Step> steps = plan;
+        runSteps(plan, "approved");
+    }
+
+    private void runSteps(List<DostCommands.Step> stepsToRun, String reason) {
+        final List<DostCommands.Step> steps = new ArrayList<>(stepsToRun);
         plan = Collections.emptyList();
         running = true;
         final int gen = ++generation;
-        log("Execution", "approved");
+        log("Execution", reason);
         status = "Starting…";
         notifyChanged();
-        ui.postDelayed(() -> runStep(steps, 0, gen, new ArrayList<>()), 350);
+        ui.postDelayed(() -> runStep(steps, 0, gen, new ArrayList<>()), 120);
     }
 
     private void runStep(List<DostCommands.Step> steps, int index, int gen, List<String> done) {
