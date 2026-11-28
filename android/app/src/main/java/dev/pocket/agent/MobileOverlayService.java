@@ -12,6 +12,7 @@ import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.util.DisplayMetrics;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -49,7 +50,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private EditText answer;
     private float startX, startY;
     private int windowX, windowY;
-    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "";
+    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "";
     private JSONObject botState = new JSONObject();
     private LinearLayout header, captions, meta, logs, modeRow, approvalBox, quickRow, safetyRow, controls;
     private TextView heading, detail, questionLabel;
@@ -79,10 +80,13 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         startForeground(2, notification("DigitalDost floating mascot is ready"));
         windows = getSystemService(WindowManager.class);
         layout = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
-        layout.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        layout.x = 0;
-        layout.y = dp(24);
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT);
+        layout.gravity = Gravity.TOP | Gravity.START;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int circleSize = dp(66);
+        layout.x = Math.max(0, dm.widthPixels - circleSize - dp(12));
+        layout.y = Math.max(dp(48), (dm.heightPixels - circleSize) / 2);
         surface = new LinearLayout(this);
         surface.setOrientation(LinearLayout.VERTICAL);
         surface.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -95,10 +99,11 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             if (Build.VERSION.SDK_INT >= 30) {
                 int bottom = windows.getCurrentWindowMetrics().getWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
                 if (bottom != keyboardBottom) {
-                    if (bottom > 0 && keyboardBottom == 0) beforeKeyboardY = layout.y;
-                    if (bottom == 0 && keyboardBottom > 0) resetToBottomMiddle();
                     keyboardBottom = bottom;
-                    main.post(this::sizePanel);
+                    main.post(() -> {
+                        sizePanel();
+                        if (expanded && !offline.isPanelAtTop()) placeExpandedBottomCenter();
+                    });
                 }
             }
             return insets;
@@ -118,13 +123,16 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     @Override public void onOfflineStateChanged() {
         if (closing) return;
         bodySignature = "";
-        if (offline.isPanelAtTop()) {
-            layout.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            layout.y = dp(48);
-        } else {
-            layout.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        String offlineMsg = offline.getStatus();
+        if (offline.isActive() && !offline.isRunning() && offlineMsg != null && !offlineMsg.isEmpty() && !offlineMsg.equals(lastSyncedOffline)) {
+            lastSyncedOffline = offlineMsg;
+            syncNote("assistant", offlineMsg);
         }
         render();
+        if (expanded) {
+            if (offline.isPanelAtTop()) placeExpandedTopCenter();
+            else placeExpandedBottomCenter();
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -214,6 +222,13 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             if (!selected.isEmpty()) {
                 try { mobile = api.get("/mobile/tasks/" + selected); } catch (Exception ignored) {}
             }
+            if (owner.isEmpty() || "dost-offline".equals(owner)) {
+                try {
+                    JSONObject rootState = api.get("/state");
+                    JSONArray bots = rootState.optJSONArray("bots");
+                    if (bots != null && bots.length() > 0) owner = bots.optJSONObject(0).optString("id");
+                } catch (Exception ignored) {}
+            }
             if ((owner.isEmpty() || "dost-offline".equals(owner)) && mobile != null) owner = mobile.optString("ownerBotId");
             JSONObject state = (owner.isEmpty() || "dost-offline".equals(owner)) ? null : api.get("/bots/" + owner);
             if (state != null && state.optJSONObject("mobileTask") != null) mobile = state.optJSONObject("mobileTask");
@@ -301,10 +316,37 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         surface.setBackground(glass);
     }
 
+    private void placeCollapsedRightMiddle() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = layout.width > 0 ? layout.width : dp(66);
+        int h = layout.height > 0 ? layout.height : dp(66);
+        layout.gravity = Gravity.TOP | Gravity.START;
+        layout.x = Math.max(0, dm.widthPixels - w - dp(12));
+        layout.y = Math.max(dp(48), (dm.heightPixels - h) / 2);
+        if (surface != null && attached) windows.updateViewLayout(surface, layout);
+    }
+
+    private void placeExpandedBottomCenter() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = layout.width > 0 ? layout.width : Math.min(dp(364), dm.widthPixels - dp(20));
+        int h = layout.height > 0 ? layout.height : dp(360);
+        layout.gravity = Gravity.TOP | Gravity.START;
+        layout.x = Math.max(dp(8), (dm.widthPixels - w) / 2);
+        layout.y = Math.max(dp(36), dm.heightPixels - h - keyboardBottom - dp(16));
+        if (surface != null && attached) windows.updateViewLayout(surface, layout);
+    }
+
+    private void placeExpandedTopCenter() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = layout.width > 0 ? layout.width : Math.min(dp(364), dm.widthPixels - dp(20));
+        layout.gravity = Gravity.TOP | Gravity.START;
+        layout.x = Math.max(dp(8), (dm.widthPixels - w) / 2);
+        layout.y = dp(48);
+        if (surface != null && attached) windows.updateViewLayout(surface, layout);
+    }
+
     private void resetToBottomMiddle() {
-        layout.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        layout.x = 0; layout.y = dp(24); beforeKeyboardY = -1;
-        if (surface != null && attached) { clampPosition(surface.getWidth(), surface.getHeight()); windows.updateViewLayout(surface, layout); }
+        placeExpandedBottomCenter();
     }
 
     private void hideKeyboard() {
@@ -313,7 +355,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             answer.clearFocus();
         }
         keyboardBottom = 0;
-        if (!offline.isPanelAtTop()) resetToBottomMiddle();
+        if (expanded && !offline.isPanelAtTop()) placeExpandedBottomCenter();
     }
 
     private void toggle() {
@@ -321,6 +363,12 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         expanded = !expanded;
         built = false;
         render();
+        if (expanded) {
+            if (offline.isPanelAtTop()) placeExpandedTopCenter();
+            else placeExpandedBottomCenter();
+        } else {
+            placeCollapsedRightMiddle();
+        }
         if (ValueAnimator.areAnimatorsEnabled()) {
             surface.setAlpha(.85f); surface.setScaleX(.97f); surface.setScaleY(.97f);
             surface.animate().alpha(1).scaleX(1).scaleY(1).setDuration(180).start();
@@ -518,11 +566,14 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 surface.addView(modeRow);
 
                 logScroll = new ScrollView(this);
+                logScroll.setNestedScrollingEnabled(true);
+                logScroll.setFillViewport(false);
                 logs = new LinearLayout(this);
                 logs.setOrientation(LinearLayout.VERTICAL);
+                logs.setPadding(0, dp(4), 0, dp(4));
                 logs.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 logScroll.addView(logs);
-                surface.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(132)));
+                surface.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(156)));
 
                 approvalBox = new LinearLayout(this);
                 approvalBox.setOrientation(LinearLayout.VERTICAL);
@@ -619,13 +670,10 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             if (expanded) {
                 renderModes();
                 renderQuickActions();
-                String body = panelText();
-                if (!bodySignature.equals(body)) {
-                    bodySignature = body;
-                    logs.removeAllViews();
-                    TextView tv = text(body, 13);
-                    tv.setTextColor(0xfff4f4f5);
-                    logs.addView(tv);
+                String chatSig = buildFloatingChatSignature();
+                if (!bodySignature.equals(chatSig)) {
+                    bodySignature = chatSig;
+                    renderFloatingChatBubbles();
                     logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
                 }
                 renderApprovalBox();
@@ -826,6 +874,110 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         return o;
     }
 
+    private String buildFloatingChatSignature() {
+        JSONArray messages = botState.optJSONArray("messages");
+        JSONObject session = botState.optJSONObject("session");
+        String stream = "";
+        if (session != null && session.optJSONObject("streaming") != null) {
+            stream = session.optJSONObject("streaming").toString();
+        }
+        return (messages == null ? "" : messages.toString()) + "|" + stream + "|" + panelText();
+    }
+
+    private void renderFloatingChatBubbles() {
+        if (logs == null) return;
+        logs.removeAllViews();
+
+        JSONArray messages = botState.optJSONArray("messages");
+        if (messages != null && messages.length() > 0) {
+            int start = Math.max(0, messages.length() - 12);
+            for (int i = start; i < messages.length(); i++) {
+                JSONObject m = messages.optJSONObject(i);
+                if (m == null) continue;
+                String msgText = m.optString("text", "").trim();
+                if (msgText.isEmpty()) continue;
+                boolean isUser = "user".equals(m.optString("role"));
+                addFloatingBubble(msgText, isUser);
+            }
+        } else {
+            addFloatingBubble(panelText(), false);
+        }
+
+        // Live streaming LLM text if currently generating
+        JSONObject session = botState.optJSONObject("session");
+        if (session != null && session.optJSONObject("streaming") != null) {
+            JSONArray parts = session.optJSONObject("streaming").optJSONArray("content");
+            StringBuilder sb = new StringBuilder();
+            if (parts != null) {
+                for (int i = 0; i < parts.length(); i++) {
+                    JSONObject p = parts.optJSONObject(i);
+                    if (p != null && "text".equals(p.optString("type"))) sb.append(p.optString("text"));
+                }
+            }
+            if (sb.length() > 0) addFloatingBubble(sb.toString(), false);
+        } else if (offline.isActive()) {
+            addFloatingBubble(offline.getStatus(), false);
+        }
+    }
+
+    private void addFloatingBubble(String message, boolean isUser) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(isUser ? Gravity.END : Gravity.START);
+        row.setPadding(dp(2), dp(3), dp(2), dp(3));
+
+        if (!isUser) {
+            View avatar = new View(this);
+            avatar.setBackground(new MascotDrawable(dp(24)));
+            avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            alp.rightMargin = dp(6);
+            alp.gravity = Gravity.BOTTOM;
+            row.addView(avatar, alp);
+        }
+
+        TextView bubble = new TextView(this);
+        bubble.setText(message);
+        bubble.setTextSize(AgentStyle.scaled(13));
+        bubble.setTypeface(AgentStyle.font(this));
+        bubble.setTextColor(0xffffffff);
+        bubble.setTextIsSelectable(true);
+        bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bubble.setMaxWidth(dp(248));
+        bubble.setBackground(AgentStyle.asymmetricSurface(
+            this,
+            isUser ? AgentStyle.BLUE : 0xff242429,
+            16f, 16f, isUser ? 4f : 16f, isUser ? 16f : 4f,
+            !isUser
+        ));
+        row.addView(bubble);
+        logs.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void syncNote(String role, String text) {
+        if (api == null || text == null || text.trim().isEmpty()) return;
+        final String targetId = ownerId;
+        requests.execute(() -> {
+            try {
+                String botId = targetId;
+                if (botId == null || botId.isEmpty() || "dost-offline".equals(botId)) {
+                    JSONArray bots = api.get("/state").optJSONArray("bots");
+                    if (bots != null && bots.length() > 0) {
+                        botId = bots.optJSONObject(0).optString("id");
+                        ownerId = botId;
+                    }
+                }
+                if (botId != null && !botId.isEmpty() && !"dost-offline".equals(botId)) {
+                    JSONObject body = new JSONObject();
+                    body.put("role", role);
+                    body.put("text", text.trim());
+                    api.request("POST", "/bots/" + botId + "/note", body);
+                    pollSoon();
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
     private void sendMessage() {
         if (answer == null || sending) return;
         String value = answer.getText().toString().trim();
@@ -839,14 +991,34 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private void dispatchCommand(String value) {
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
         if (offlineEnabled && offline.canHandleOffline(value)) {
+            syncNote("user", value);
             offline.submit(value);
             return;
         }
         offline.clearSession();
         if (api != null) {
+            // Send to 5-Agent Dost AND the configured LLM model (BYOK/BYOS), syncing into main app chat
             dostPost("/dost/request", jsonObj("text", value), true);
+            requests.execute(() -> {
+                try {
+                    String botId = ownerId;
+                    if (botId == null || botId.isEmpty() || "dost-offline".equals(botId)) {
+                        JSONArray bots = api.get("/state").optJSONArray("bots");
+                        if (bots != null && bots.length() > 0) {
+                            botId = bots.optJSONObject(0).optString("id");
+                            ownerId = botId;
+                        }
+                    }
+                    if (botId != null && !botId.isEmpty() && !"dost-offline".equals(botId)) {
+                        JSONObject msgBody = new JSONObject();
+                        msgBody.put("text", value);
+                        api.request("POST", "/bots/" + botId + "/messages", msgBody);
+                        api.request("POST", "/bots/" + botId + "/resume", new JSONObject());
+                        pollSoon();
+                    }
+                } catch (Exception ignored) {}
+            });
         } else {
-            // Fallback to offline parser feedback when backend isn't running
             offline.submit(value);
         }
     }
@@ -907,7 +1079,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private boolean drag(View view, MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: if (morph != null) morph.cancel(); startX = event.getRawX(); startY = event.getRawY(); windowX = layout.x; windowY = layout.y; return true;
-            case MotionEvent.ACTION_MOVE: layout.x = windowX + (int) (event.getRawX() - startX); layout.y = windowY - (int) (event.getRawY() - startY); clampPosition(surface.getWidth(), surface.getHeight()); if (attached) windows.updateViewLayout(surface, layout); return true;
+            case MotionEvent.ACTION_MOVE: layout.x = windowX + (int) (event.getRawX() - startX); layout.y = windowY + (int) (event.getRawY() - startY); clampPosition(surface.getWidth(), surface.getHeight()); if (attached) windows.updateViewLayout(surface, layout); return true;
             case MotionEvent.ACTION_UP: if (Math.abs(event.getRawX() - startX) < dp(8) && Math.abs(event.getRawY() - startY) < dp(8)) view.performClick(); return true;
             default: return true;
         }
@@ -922,12 +1094,12 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         int width = renderedCircle ? dp(66) : Math.min(dp(expanded ? 364 : 292), getResources().getDisplayMetrics().widthPixels - dp(20));
         if (expanded && logScroll != null) {
             int available = getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(390);
-            logScroll.getLayoutParams().height = Math.max(dp(56), Math.min(dp(140), available));
+            logScroll.getLayoutParams().height = Math.max(dp(64), Math.min(dp(168), available));
             logScroll.requestLayout();
         }
         surface.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(Math.max(dp(160), getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(40)), View.MeasureSpec.AT_MOST));
+            View.MeasureSpec.makeMeasureSpec(Math.max(dp(66), getResources().getDisplayMetrics().heightPixels - keyboardBottom - dp(40)), View.MeasureSpec.AT_MOST));
         int height = surface.getMeasuredHeight();
         layout.width = width;
         layout.height = height;
@@ -936,10 +1108,11 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     }
 
     private void clampPosition(int width, int height) {
-        int horizontal = Math.max(0, (getResources().getDisplayMetrics().widthPixels - width) / 2 - dp(8));
-        layout.x = Math.max(-horizontal, Math.min(horizontal, layout.x));
-        int maxBottom = Math.max(dp(12), getResources().getDisplayMetrics().heightPixels - height - dp(12));
-        layout.y = Math.max(keyboardBottom + dp(12), Math.min(maxBottom, layout.y));
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int maxX = Math.max(0, dm.widthPixels - width - dp(8));
+        layout.x = Math.max(dp(8), Math.min(maxX, layout.x));
+        int maxY = Math.max(dp(24), dm.heightPixels - height - keyboardBottom - dp(12));
+        layout.y = Math.max(dp(24), Math.min(maxY, layout.y));
     }
 
     public static void passThrough(boolean active) {
