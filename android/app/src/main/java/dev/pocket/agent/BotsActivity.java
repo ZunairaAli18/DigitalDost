@@ -920,10 +920,11 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         JSONObject guidance = dostState.optJSONObject("currentGuidance");
         JSONObject pending = dostState.optJSONObject("pendingApproval");
         boolean offlineActive = offline != null && offline.isActive();
-        boolean active = offlineActive || dostState.optBoolean("active", false);
         String status = offlineActive ? (offline.isRunning() ? "offline_running" : "offline") : dostState.optString("status", "idle");
+        boolean showStepBanner = offlineActive
+            || (dostState.optBoolean("active", false) && !"stopped".equals(status) && !"idle".equals(status));
 
-        if (active || guidance != null) {
+        if (showStepBanner) {
             LinearLayout card = column();
             card.setPadding(dp(14), dp(12), dp(14), dp(12));
             AgentStyle.card(card);
@@ -1060,6 +1061,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // Route offline system-wide phone commands immediately through DostOfflineController (from fb6d47c)
         if (offlineEnabled && offline != null && offline.canHandleOffline(value)) {
             offline.submit(value);
+            if (!id.isEmpty()) requestQuiet("POST", "/bots/" + id + "/note", json("role", "user", "text", value), v -> {}, () -> {});
             if (composer != null) composer.setText("");
             draft = "";
             if (!id.isEmpty()) getSharedPreferences("bot-chats", 0).edit().remove("draft-" + id).apply();
@@ -1075,7 +1077,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         dostAction("POST", "/dost/request", json("text", value));
 
         if (!hasModel) {
-            // Still works offline / without cloud key for bilingual intent parsing & live screen guidance!
+            requestQuiet("POST", "/bots/" + id + "/note", json("role", "user", "text", value), v -> refresh(false), () -> {});
             if (composer != null) { composer.setText(""); if (chatScroll != null) chatScroll.latest(); }
             draft = "";
             getSharedPreferences("bot-chats", 0).edit().remove("draft-" + id).apply();
