@@ -55,7 +55,8 @@ fun GlassDockBar(
     selectedIndex: Int = 0,
     onTabSelected: (Int) -> Unit = {},
     tabs: List<DockTabItem> = DockTabs,
-    compact: Boolean = false
+    compact: Boolean = false,
+    settingsBadge: Boolean = false
 ) {
     Box(
         modifier = Modifier
@@ -107,7 +108,7 @@ fun GlassDockBar(
                             } else Modifier
                         )
                         .semantics {
-                            contentDescription = tab.label
+                            contentDescription = if (tab.label == "Settings" && settingsBadge) "Settings, permissions need attention" else tab.label
                             role = Role.Tab
                         }
                         .clickable(
@@ -132,6 +133,17 @@ fun GlassDockBar(
                                 tint = contentTint,
                                 modifier = Modifier.size(if (compact) 20.dp else 22.dp)
                             )
+                            if (tab.label == "Settings" && settingsBadge) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF43F5E))
+                                        .border(1.5.dp, if (dark) Color(0xFF171719) else Color.White, CircleShape)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -151,9 +163,14 @@ fun GlassDockBar(
 /** Kyant Backdrop refraction with modern Material 3 icons and live preview support. */
 object GlassDock {
     @JvmStatic
-    fun create(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, DockTabs, action)
+    fun create(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View =
+        createDock(context, dark, selected, DockTabs, false, action)
 
-    private fun createDock(context: Context, dark: Boolean, selected: Int, tabs: List<DockTabItem>, action: IntConsumer): View =
+    @JvmStatic
+    fun create(context: Context, dark: Boolean, selected: Int, settingsBadge: Boolean, action: IntConsumer): View =
+        createDock(context, dark, selected, DockTabs, settingsBadge, action)
+
+    private fun createDock(context: Context, dark: Boolean, selected: Int, tabs: List<DockTabItem>, settingsBadge: Boolean, action: IntConsumer): View =
         ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
@@ -163,7 +180,8 @@ object GlassDock {
                         selectedIndex = selected,
                         onTabSelected = { action.accept(it) },
                         tabs = tabs,
-                        compact = false
+                        compact = false,
+                        settingsBadge = settingsBadge
                     )
                 }
             }
