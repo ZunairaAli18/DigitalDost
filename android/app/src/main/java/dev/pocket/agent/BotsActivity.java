@@ -1,0 +1,904 @@
+package dev.pocket.agent;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.io.File;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Modern native bot shell for chat, terminals, files, model settings and connectors. */
+public class BotsActivity extends androidx.activity.ComponentActivity {
+    static volatile boolean foreground;
+    private final Handler main=new Handler(Looper.getMainLooper());private final ExecutorService io=Executors.newFixedThreadPool(3),inputs=Executors.newSingleThreadExecutor();
+    private AgentApi api;private JSONObject state=new JSONObject(),detail;private String selected="",screen="Chat",draft="",signature="";
+    private LinearLayout page,body,thread,replyBanner,homeResults;private FrameLayout root,dockOverlay;private EditText composer;private ChatScrollView chatScroll;private boolean visible,polling,follow=true;
+    private String replyQuote="",homeSearchQuery="",pendingRead="";
+    private final ArrayList<String> messageRows=new ArrayList<>();private View jumpToLatest;private MarketplaceUi marketplaceUi;private WorkingAvatarView headerAvatar;private AgentIcon composerAction;private boolean chatBusy;private JSONObject currentJob;
+    private int pendingMotion=0,navigationEpoch=0;private boolean animatePage;private BotWorkspace workspace;private ChatMarkdown markdown;private final Runnable poll=()->refresh(false);
+    /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
+    private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
+    interface Result {void done(Object value)throws Exception;}
+    void marketplaceRequest(String method,String path,JSONObject data,Result done,java.util.function.Consumer<String> failed){
+        if(api==null)return;AgentApi connection=api;io.execute(()->{try{Object value=connection.request(method,path,data);main.post(()->{if(!isDestroyed())try{done.done(value);}catch(Exception e){failed.accept(e.getMessage());}});}catch(Exception e){main.post(()->{if(!isDestroyed())failed.accept(e.getMessage());});}});
+    }
+    private boolean oauthReturn(Intent intent){Uri data=intent.getData();return data!=null&&"pockobots".equals(data.getScheme())&&"oauth".equals(data.getHost())&&"/complete".equals(data.getPath());}
+
+    int dp(int n){return AgentStyle.dp(this,n);}
+    String getSelectedBotId(){return selected;}
+    JSONObject json(Object...pairs){JSONObject value=new JSONObject();try{for(int i=0;i<pairs.length;i+=2)value.put((String)pairs[i],pairs[i+1]);}catch(Exception e){throw new IllegalArgumentException(e);}return value;}
+    JSONObject currentState(){return state;}
+    Handler mainHandler(){return main;}
+    LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
+    LinearLayout row(){LinearLayout v=new LinearLayout(this);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
+    TextView text(String value,int size){TextView v=AgentStyle.text(this,value,size);v.setPadding(dp(8),dp(6),dp(8),dp(6));return v;}
+    TextView muted(String value,int size){TextView v=text(value,size);v.setTextColor(AgentStyle.MUTED);return v;}
+    Button button(LinearLayout parent,String title,Runnable action,boolean primary){Button v=new Button(this);v.setText(title);AgentStyle.button(v,primary);parent.addView(v);v.setOnClickListener(w->action.run());return v;}
+    EditText field(LinearLayout parent,String label,String value,boolean secret){parent.addView(text(label,12));EditText v=new EditText(this);AgentStyle.input(v);v.setSingleLine(true);if(secret)v.setInputType(129);v.setText(value);parent.addView(v);return v;}
+    void request(String method,String path,JSONObject data,Result done){requestQuiet(method,path,data,done,()->{} ,true);}
+    void requestQuiet(String method,String path,JSONObject data,Result done,Runnable failed){requestQuiet(method,path,data,done,failed,false);}
+    private void requestQuiet(String method,String path,JSONObject data,Result done,Runnable failed,boolean showError){if(api==null)return;AgentApi connection=api;io.execute(()->{try{Object value=connection.request(method,path,data);main.post(()->{if(!isDestroyed())try{done.done(value);}catch(Exception e){android.util.Log.e("POCKET_AGENT","done callback error",e);error(e);}});}catch(Exception e){android.util.Log.e("POCKET_AGENT","request error: "+method+" "+path,e);main.post(()->{if(!isDestroyed()){failed.run();if(showError)error(e);}});}});}
+    void terminalInput(String id,JSONObject data){AgentApi connection=api;if(connection==null)return;inputs.execute(()->{try{connection.request("POST","/terminals/"+id+"/input",data);}catch(Exception e){android.util.Log.w("POCKET_AGENT","Terminal input unavailable; keeping the active shell view");}});}
+    void error(Exception e){AgentSheet.message(this,"PockoBots",e.getMessage());}
+    void openUrl(String url){try{Uri parsed=Uri.parse(url);if(!Arrays.asList("http","https").contains(parsed.getScheme()))throw new IllegalArgumentException("Use an HTTP or HTTPS link");
+        Intent chromeIntent=new Intent(Intent.ACTION_VIEW,parsed);
+        chromeIntent.setPackage("com.android.chrome");
+        try{
+            startActivity(chromeIntent);
+        }catch(android.content.ActivityNotFoundException notChrome){
+            startActivity(new Intent(Intent.ACTION_VIEW,parsed));
+        }
+    }catch(Exception e){error(e);}}
+    private void showLoadingScreen(String subtitle){
+        FrameLayout loading=new FrameLayout(this);
+        loading.setBackgroundColor(AgentStyle.BACK);
+        LinearLayout center=new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER);
+        center.setPadding(dp(32),dp(32),dp(32),dp(32));
+        
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.app_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        center.addView(logo,new LinearLayout.LayoutParams(dp(96),dp(96)));
+        
+        TextView title=new TextView(this);
+        title.setText("PockoBots");
+        title.setTextColor(AgentStyle.TEXT);
+        title.setTextSize(26);title.setLetterSpacing(-0.06f);
+        title.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp=new LinearLayout.LayoutParams(-2,-2);
+        tlp.topMargin=dp(20);
+        center.addView(title,tlp);
+        
+        TextView sub=new TextView(this);
+        sub.setText(subtitle!=null&&!subtitle.isEmpty()?subtitle:"Starting your local bots...");
+        sub.setTextColor(AgentStyle.MUTED);
+        sub.setTextSize(14);sub.setLetterSpacing(-0.06f);
+        sub.setTypeface(AgentStyle.font(this));
+        sub.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-2,-2);
+        slp.topMargin=dp(6);
+        slp.bottomMargin=dp(32);
+        center.addView(sub,slp);
+        
+
+        loading.addView(center,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        setContentView(loading);
+    }
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}showLoadingScreen("Starting your local bots...");}
+    @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
+    @Override protected void onResume(){super.onResume();visible=true;foreground=true;if(BotLocationService.enabled(this)){if(BotLocationService.permitted(this))try{BotLocationService.enable(this);}catch(RuntimeException ignored){}else BotLocationService.disable(this);}getSharedPreferences("bot-runtime",0).edit().putBoolean("enabled",true).apply();startForegroundService(new Intent(this,RuntimeService.class).putExtra("botsEnabled",true));connect();}
+    private void connect(){if(!visible)return;if(!RuntimeService.ready){showLoadingScreen(RuntimeService.status);main.postDelayed(this::connect,1000);return;}try{api=new AgentApi((String)new JSONTokener(Io.text(new File(getFilesDir(),"state/token.json"))).nextValue());refresh(true);
+        // The subscriptions screen asks for the providers of every vendor, which takes a moment.
+        // The list is asked for now, so the screen opens at once when it is opened.
+        marketplaceRequest("GET","/providers",null,value->{},error->{});
+    }catch(Exception e){error(e);}}
+    @Override protected void onPause(){saveDraft();visible=false;foreground=false;main.removeCallbacks(poll);workspace.stop();BotBrowserInstance.flushCookies();super.onPause();}
+    @Override protected void onDestroy(){main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
+    private void saveDraft(){if(composer!=null)getSharedPreferences("bot-chats",0).edit().putString("draft-"+selected,composer.getText().toString()).apply();}
+    private void refresh(boolean rebuild){if(!visible||api==null)return;if(polling){main.postDelayed(()->refresh(rebuild),100);return;}polling=true;String id=selected;io.execute(()->{try{JSONObject next=api.get("/state"),nextDetail=id.isEmpty()?null:api.get("/bots/"+id);main.post(()->{polling=false;if(!visible||!id.equals(selected))return;state=next;detail=nextDetail;if(!next.optBoolean("botEngineEnabled"))request("PUT","/bots/engine",json("enabled",true),v->{});String changed=(id.isEmpty()?next.optJSONArray("bots"):nextDetail).toString()+next.optJSONArray("groups");if(rebuild||body==null){shell();signature="";}if(!signature.equals(changed)){signature=changed;if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}main.postDelayed(poll,1000);});}catch(Exception e){main.post(()->{polling=false;if(visible){main.postDelayed(poll,2000);if(rebuild)error(e);}});}});}
+    private void toggleFloatingBot(){
+        if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow display over other apps, then choose Floating bot again.",Toast.LENGTH_LONG).show();startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
+        boolean pinned=MobileOverlayService.pinnedFor(selected);startForegroundService(pinned?new Intent(this,MobileOverlayService.class).setAction("close"):new Intent(this,MobileOverlayService.class).putExtra("botId",selected).putExtra("expand",true));
+        Toast.makeText(this,pinned?"Floating bot dismissed":"Your bot stays available over other apps",Toast.LENGTH_SHORT).show();
+    }
+    private void chatOptions(View anchor){
+        if(detail==null||detail.optJSONObject("bot")==null)return;JSONObject bot=detail.optJSONObject("bot");String botId=selected;
+        LinearLayout menu=column();menu.setPadding(dp(10),dp(10),dp(10),dp(10));
+        View glass=GlassControls.wrap(menu,22f,false);menu.setLayoutParams(new FrameLayout.LayoutParams(-1,-2));GlassControls.bindPopup(glass,this);
+        PopupWindow popup=new PopupWindow(glass,dp(280),-2,true);popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));popup.setOutsideTouchable(true);popup.setElevation(dp(8));
+        TextView floating=text(MobileOverlayService.pinnedFor(selected)?"Dismiss floating bot":"Floating bot",14);floating.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(floating);floating.setOnClickListener(v->{popup.dismiss();toggleFloatingBot();});
+        View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);menu.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+        JSONObject settings=state.optJSONObject("settings");String currentProvider=settings==null?"byok":settings.optString("executionProvider","byok"),currentModel=settings==null?"default":settings.optString("providerModel","default");
+        // The state carries the names the provider and the model are shown by, so the menu never has
+        // to show a raw identifier while it waits for the provider list.
+        JSONObject selection=state.optJSONObject("selection");String providerTitle=selection==null?"":selection.optString("providerName"),modelTitle=selection==null?"":selection.optString("modelName");
+        LinearLayout providerChoices=column();providerChoices.setVisibility(View.GONE);
+        LinearLayout providerRow=row();providerRow.setPadding(dp(10),dp(12),dp(10),dp(12));
+        TextView providerLabel=text("Provider:",14);providerLabel.setPadding(0,0,dp(8),0);providerRow.addView(providerLabel);
+        ImageView providerMark=new ImageView(this);providerMark.setColorFilter(AgentStyle.MUTED);providerMark.setImageResource(MarketplaceIcons.provider(currentProvider));providerRow.addView(providerMark,new LinearLayout.LayoutParams(dp(19),dp(19)));
+        TextView providerName=text(currentProvider.equals("byok")?"your own key":(providerTitle.isEmpty()?currentProvider:providerTitle)+"  \u2304",14);providerName.setPadding(dp(6),0,dp(0),0);providerRow.addView(providerName,new LinearLayout.LayoutParams(0,-2,1));
+        menu.addView(providerRow);menu.addView(providerChoices);
+        LinearLayout modelChoices=column();modelChoices.setVisibility(View.GONE);
+        LinearLayout modelRow=row();modelRow.setPadding(dp(10),dp(12),dp(10),dp(12));
+        TextView modelLabel=text("Model:",14);modelLabel.setPadding(0,0,dp(8),0);modelRow.addView(modelLabel);
+        TextView modelName=text((modelTitle.isEmpty()?currentModel:modelTitle)+"  \u2304",14);modelName.setPadding(dp(6),0,dp(0),0);modelName.setSingleLine(true);modelName.setEllipsize(android.text.TextUtils.TruncateAt.END);modelRow.addView(modelName,new LinearLayout.LayoutParams(0,-2,1));
+        menu.addView(modelRow);menu.addView(modelChoices);
+        View divider2=new View(this);divider2.setBackgroundColor(AgentStyle.BORDER);menu.addView(divider2,new LinearLayout.LayoutParams(-1,dp(1)));
+        String current=bot.optString("effort","high");TextView effort=text("Effort: "+current+"  \u2304",14);effort.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(effort);
+        LinearLayout choices=column();choices.setVisibility(View.GONE);menu.addView(choices);String[] levels={"low","medium","high","xhigh","max"},labels={"Low","Medium","High","Extra high","Max"};
+        for(int i=0;i<levels.length;i++){String level=levels[i];TextView item=text(labels[i]+(level.equals(current)?"  \u2713":""),14);item.setPadding(dp(14),dp(10),dp(14),dp(10));item.setTextColor(level.equals(current)?AgentStyle.BLUE:AgentStyle.TEXT);choices.addView(item);item.setOnClickListener(v->{popup.dismiss();request("PUT","/bots/"+botId,json("effort",level),value->{if(selected.equals(botId)){detail.put("bot",value);refresh(false);}Toast.makeText(this,"Effort saved for new tasks",Toast.LENGTH_SHORT).show();});});}
+        TextView hint=muted("New tasks; model/provider support varies.",10);hint.setPadding(dp(10),dp(2),dp(10),dp(8));menu.addView(hint);
+        effort.setOnClickListener(v->{choices.setVisibility(choices.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);popup.update(dp(280),-2);});
+        providerRow.setOnClickListener(v->{providerChoices.setVisibility(providerChoices.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);modelChoices.setVisibility(View.GONE);popup.update(dp(280),-2);});
+        modelRow.setOnClickListener(v->{modelChoices.setVisibility(modelChoices.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);providerChoices.setVisibility(View.GONE);popup.update(dp(280),-2);});
+        popup.showAsDropDown(anchor,0,dp(8),Gravity.END);
+        // The lists are asked for while the menu opens, so a tap on one of the rows shows what is
+        // in it right away instead of waiting for a round trip.
+        fillProviderChoices(providerChoices,popup,currentProvider,providerMark,providerName);
+        fillModelChoices(modelChoices,popup,currentProvider,currentModel,modelTitle,modelName);
+    }
+    /** The provider list of the chat menu. It is asked for once and kept until it changes. */
+    private void fillProviderChoices(LinearLayout choices,PopupWindow popup,String currentProvider,ImageView mark,TextView title){
+        JSONArray providers=providerList;
+        if(providers==null){
+            marketplaceRequest("GET","/providers",null,value->{if(!(value instanceof JSONArray))return;providerList=(JSONArray)value;fillProviderChoices(choices,popup,currentProvider,mark,title);},error->{});
+            return;
+        }
+        choices.removeAllViews();
+        // Your own key is a provider too: the one connection you made yourself.
+        boolean byokActive=currentProvider.equals("byok");
+        LinearLayout byokRow=row();byokRow.setPadding(dp(6),dp(6),dp(6),dp(6));ImageView byokMark=new ImageView(this);byokMark.setImageResource(MarketplaceIcons.provider("byok"));byokMark.setColorFilter(byokActive?AgentStyle.BLUE:AgentStyle.MUTED);byokRow.addView(byokMark,new LinearLayout.LayoutParams(dp(20),dp(20)));
+        TextView byokLabel=text("Your own key"+(byokActive?"  ✓":""),14);byokLabel.setPadding(dp(10),0,dp(0),0);byokLabel.setTextColor(byokActive?AgentStyle.BLUE:AgentStyle.TEXT);byokRow.addView(byokLabel,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams byokParams=new LinearLayout.LayoutParams(-1,-2);byokParams.setMargins(dp(4),dp(2),0,dp(2));choices.addView(byokRow,byokParams);
+        byokRow.setOnClickListener(v->{popup.dismiss();requestQuiet("PUT","/settings",json("executionProvider","byok"),saved->{state.put("settings",saved);providerList=null;modelCatalogue=null;refresh(false);Toast.makeText(this,"Your own key is now the model",Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't change the provider",Toast.LENGTH_SHORT).show());});
+        for(int i=0;i<providers.length();i++){JSONObject entry=providers.optJSONObject(i);String id=entry.optString("id");if(!entry.optBoolean("supported"))continue;boolean active=id.equals(currentProvider),installed=entry.optBoolean("installed");
+            LinearLayout row=row();row.setPadding(dp(6),dp(6),dp(6),dp(6));ImageView rowMark=new ImageView(this);rowMark.setImageResource(MarketplaceIcons.provider(id));rowMark.setColorFilter(active?AgentStyle.BLUE:AgentStyle.MUTED);row.addView(rowMark,new LinearLayout.LayoutParams(dp(20),dp(20)));
+            TextView label=text(entry.optString("name")+(installed?"":"  · not installed")+(active?"  ✓":""),14);label.setPadding(dp(10),0,dp(0),0);label.setTextColor(active?AgentStyle.BLUE:installed?AgentStyle.TEXT:AgentStyle.MUTED);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);rowParams.setMargins(dp(4),dp(2),0,dp(2));choices.addView(row,rowParams);row.setOnClickListener(v->{popup.dismiss();requestQuiet("PUT","/settings",json("executionProvider",id,"providerModel","default"),saved->{state.put("settings",saved);providerList=null;modelCatalogue=null;refresh(false);Toast.makeText(this,"Provider set to "+entry.optString("name"),Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't change the provider",Toast.LENGTH_SHORT).show());});
+            if(active){mark.setImageResource(MarketplaceIcons.provider(id));mark.setVisibility(View.VISIBLE);title.setText(entry.optString("name")+"  ⌄");}}
+        choices.setPadding(dp(4),dp(2),0,dp(4));popup.update(dp(280),-2);
+    }
+    /** The model list of the chat menu, asked of the same place the subscriptions screen asks. */
+    private void fillModelChoices(LinearLayout choices,PopupWindow popup,String currentProvider,String currentModel,String modelTitle,TextView title){
+        if(currentProvider.equals("byok")){title.setText(modelTitle.isEmpty()?"Your own key  ⌄":modelTitle+"  ⌄");choices.removeAllViews();TextView hint=muted("Your own key's model is set in Settings",12);hint.setPadding(dp(10),dp(8),dp(6),dp(8));choices.addView(hint);choices.setPadding(dp(4),dp(2),0,dp(4));popup.update(dp(280),-2);return;}
+        JSONObject catalogue=modelCatalogue;
+        if(catalogue==null||!currentProvider.equals(modelCatalogueProvider)){
+            marketplaceRequest("GET","/providers/"+currentProvider+"/models",null,value->{if(!(value instanceof JSONObject))return;modelCatalogue=(JSONObject)value;modelCatalogueProvider=currentProvider;fillModelChoices(choices,popup,currentProvider,currentModel,modelTitle,title);},error->{});
+            return;
+        }
+        choices.removeAllViews();JSONArray models=catalogue.optJSONArray("models");String modelText=modelTitle.isEmpty()?currentModel:modelTitle;
+        if(models!=null)for(int j=0;j<models.length();j++){JSONObject model=models.optJSONObject(j);String modelId=model.optString("id");boolean modelActive=modelId.equals(currentModel);if(modelActive)modelText=model.optString("name",modelId);
+            TextView modelItem=text(model.optString("name",modelId)+(modelActive?"  ✓":""),14);modelItem.setPadding(dp(10),dp(8),dp(6),dp(8));modelItem.setTextColor(modelActive?AgentStyle.BLUE:AgentStyle.TEXT);
+            LinearLayout.LayoutParams modelParams=new LinearLayout.LayoutParams(-1,-2);modelParams.setMargins(dp(4),dp(2),0,dp(2));choices.addView(modelItem,modelParams);modelItem.setOnClickListener(v->{popup.dismiss();requestQuiet("PUT","/settings",json("providerModel",modelId),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,"Model set to "+model.optString("name",modelId),Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't change the model",Toast.LENGTH_SHORT).show());});}
+        title.setText(modelText+"  ⌄");choices.setPadding(dp(4),dp(2),0,dp(4));popup.update(dp(280),-2);
+    }
+    private void open(String id){animatePage=false;int epoch=++navigationEpoch;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
+    void showSetup(){showScreen("Permissions");}
+    void showSettingsPage(String name){showScreen(name);}
+    void completeSetup(){getSharedPreferences("bot-setup",0).edit().putBoolean("seen-v2",true).apply();open("");}
+    void showAdvancedConnections(){connections();}
+    private boolean settingsChild(){return Arrays.asList("BYOK","Subscriptions","Permissions","Connections","Servers","Webhooks","Connect").contains(screen);}
+    private void toggleAppearance(){saveDraft();getSharedPreferences("appearance",0).edit().putString("theme",AgentStyle.dark?"light":"dark").apply();AgentStyle.applyTheme(this);setTheme(AgentStyle.dark?R.style.AppTheme:R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);pendingMotion=0;animatePage=true;shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
+
+    void showScreen(String next){pendingMotion=0;animatePage=!(next.equals("Chat")&&selected.isEmpty());if(page!=null){View current=root==null?page:root;getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(current.getWindowToken(),0);current.clearFocus();}saveDraft();screen=next;signature="";shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
+    private void shell(){
+        navigationEpoch++;if(animatePage){UiMotion.change(findViewById(android.R.id.content),pendingMotion);animatePage=false;}
+        workspace.stop();messageRows.clear();jumpToLatest=null;dockOverlay=null;headerAvatar=null;composerAction=null;chatBusy=false;currentJob=null;page=column();page.setBackgroundColor(AgentStyle.BACK);page.setPadding(dp(12),dp(8),dp(12),0);
+        page.setOnApplyWindowInsetsListener((v,insets)->{int navigation=Build.VERSION.SDK_INT>=30?insets.getInsets(WindowInsets.Type.navigationBars()).bottom:insets.getStableInsetBottom();int bottom=selected.isEmpty()?Math.max(0,insets.getSystemWindowInsetBottom()-navigation):dp(8)+insets.getSystemWindowInsetBottom();v.setPadding(dp(12)+insets.getSystemWindowInsetLeft(),dp(8)+insets.getSystemWindowInsetTop(),dp(12)+insets.getSystemWindowInsetRight(),bottom);positionDock(navigation);return insets.consumeSystemWindowInsets();});
+        
+        FrameLayout header=new FrameLayout(this);
+        boolean botHeader=!selected.isEmpty()&&Arrays.asList("Chat","Browser","Terminal","Files").contains(screen)&&detail!=null&&detail.optJSONObject("bot")!=null;
+        if(!selected.isEmpty()||settingsChild()){
+            AgentIcon back=new AgentIcon(this,"back",settingsChild()?"Back to Settings":"Back to messages",()->{if(settingsChild())showScreen("Settings");else open("");});
+            header.addView(GlassControls.wrap(back,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.START|Gravity.CENTER_VERTICAL));
+        }
+        if(botHeader){
+            JSONObject bot=detail.optJSONObject("bot");
+            LinearLayout identity=row();identity.setClipChildren(false);identity.setClipToPadding(false);identity.setPadding(dp(12),dp(7),dp(12),dp(7));
+            identity.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,24,true));
+            identity.setContentDescription("Edit bot name and appearance");identity.setMinimumHeight(dp(48));identity.setFocusable(true);identity.setOnClickListener(v->editBot(bot));
+            headerAvatar=new WorkingAvatarView(this,bot,13);View avatar=headerAvatar;
+            identity.addView(avatar,new LinearLayout.LayoutParams(dp(28),dp(28)));
+            TextView name=text(bot.optString("name"),17);name.setTextColor(AgentStyle.TEXT);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+            name.setSingleLine(true);name.setMaxWidth(Math.max(dp(60),getResources().getDisplayMetrics().widthPixels-dp(180)));name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            identity.addView(name);header.addView(GlassControls.wrap(identity,24f,false),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            AgentIcon menu=new AgentIcon(this,"chatmenu","Bot options",()->{});menu.setOnClickListener(this::chatOptions);
+            header.addView(GlassControls.wrap(menu,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
+        }else{
+            String title=screen.equals("Chat")?"PockoBots":screen.equals("Setup")?"Settings":screen.equals("Servers")?"Servers & sharing":screen.equals("Terminal")?"Terminal":screen.equals("Permissions")?"Permissions & background":screen.equals("BYOK")?"Bring your own key":screen.equals("Subscriptions")?"Bring your own subscription":screen.equals("Connections")?"Connections & sharing":screen.equals("Webhooks")?"External webhooks":screen;
+            TextView name=text(title,settingsChild()?22:28);
+            name.setTypeface(Build.VERSION.SDK_INT>=28?Typeface.create(AgentStyle.font(this),800,false):Typeface.create(AgentStyle.font(this),Typeface.BOLD));
+            FrameLayout.LayoutParams titlePosition=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL);
+            titlePosition.leftMargin=selected.isEmpty()&&!settingsChild()?dp(4):dp(50);header.addView(name,titlePosition);
+            if(screen.equals("Settings")){AgentIcon appearance=new AgentIcon(this,AgentStyle.dark?"sun":"moon",AgentStyle.dark?"Use light mode":"Use dark mode",this::toggleAppearance);header.addView(GlassControls.wrap(appearance,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));}
+            if(selected.isEmpty()&&screen.equals("Chat")){
+                AgentIcon create=new AgentIcon(this,"plus","New conversation",this::newConversation);
+                header.addView(GlassControls.wrap(create,28f,true),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
+            }
+        }
+        page.addView(header,new LinearLayout.LayoutParams(-1,dp(56)));
+
+        View workspaceTabs=null;
+        if(!selected.isEmpty()&&Arrays.asList("Chat","Browser","Terminal","Files").contains(screen)){
+            String[] tabs={"Chat","Browser","Terminal","Files"};
+            workspaceTabs=GlassDock.createWorkspace(this,AgentStyle.dark,Arrays.asList(tabs).indexOf(screen),index->showScreen(tabs[index]));page.addView(workspaceTabs,new LinearLayout.LayoutParams(-1,dp(60)));
+        }
+
+        body=column();page.addView(body,new LinearLayout.LayoutParams(-1,0,1));composer=null;thread=null;root=new FrameLayout(this);
+        FrameLayout hiddenStage=new FrameLayout(this);hiddenStage.setAlpha(0.01f);root.addView(hiddenStage,0,new FrameLayout.LayoutParams(1080,1920));BotBrowserManager.get().setHiddenStage(hiddenStage);
+        root.addView(page);setContentView(root);
+        if(!screen.equals("Chat")){if(screen.equals("Marketplace"))marketplace();else workspace.show(body,screen,"");if(selected.isEmpty())dock();return;}
+        if(selected.isEmpty()){inbox();dock();return;}
+        
+        chatScroll=new ChatScrollView(this,atEnd->{follow=atEnd;if(jumpToLatest!=null)jumpToLatest.setVisibility(atEnd?View.GONE:View.VISIBLE);if(atEnd)markChatRead();});thread=column();thread.setPadding(0,dp(4),0,dp(8));chatScroll.addView(thread);body.addView(chatScroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        
+        // Cupertino Telegram ChatBottomBar matching 6xingyv/compound
+        LinearLayout bottomBarContainer=column();
+        bottomBarContainer.setPadding(0,dp(2),0,dp(4));
+
+        replyBanner=row();replyBanner.setVisibility(View.GONE);
+        replyBanner.setPadding(dp(12),dp(6),dp(12),dp(6));
+        replyBanner.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
+        bottomBarContainer.addView(replyBanner,new LinearLayout.LayoutParams(-1,-2));
+
+        LinearLayout bottomRow=row();
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        bottomRow.setPadding(0,dp(4),0,dp(2));
+
+        // Left: Cupertino frosted '+' action button
+        AgentIcon attach=new AgentIcon(this,"plus","Conversation actions",()->{
+            CompoundMessaging.showAttachmentSheet(this,prompt->{
+                if(composer!=null)composer.setText(prompt);
+            },this::selectConnections,()->{
+                new AlertDialog.Builder(this).setTitle("Clear messages").setMessage("Clear message history for this bot?").setPositiveButton("Clear",(d,w)->{
+                    request("DELETE","/bots/"+selected+"/messages",json(),r->refresh(false));
+                }).setNegativeButton("Cancel",null).show();
+            });
+        });
+        bottomRow.addView(GlassControls.wrap(attach,22f,false),new LinearLayout.LayoutParams(dp(42),dp(42)));
+
+        View space1=new View(this);
+        bottomRow.addView(space1,new LinearLayout.LayoutParams(dp(8),dp(1)));
+
+        // Center: Smooth Cupertino Capsule Container
+        LinearLayout inputCapsule=row();
+        inputCapsule.setGravity(Gravity.CENTER_VERTICAL);
+        inputCapsule.setPadding(dp(14),dp(4),dp(12),dp(4));
+        inputCapsule.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,24,true));
+
+        composer=new EditText(this);
+        AgentStyle.input(composer);
+        composer.setBackgroundColor(android.graphics.Color.TRANSPARENT);composer.setTextColor(AgentStyle.TEXT);composer.setHintTextColor(AgentStyle.MUTED);
+        String botHint=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("name"):"bot";
+        composer.setHint("Message "+botHint+"...");
+        composer.setMaxLines(5);
+        composer.setText(getSharedPreferences("bot-chats",0).getString("draft-"+selected,draft));
+        inputCapsule.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
+        bottomRow.addView(GlassControls.wrap(inputCapsule,24f,false),new LinearLayout.LayoutParams(0,-2,1));
+
+        View space2=new View(this);
+        bottomRow.addView(space2,new LinearLayout.LayoutParams(dp(8),dp(1)));
+
+        // Right: Cupertino Telegram Send Button
+        AgentIcon send=new AgentIcon(this,"send","Send to bot",this::handleComposerAction);composerAction=send;
+        composer.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){updateComposerAction();}public void afterTextChanged(android.text.Editable text){}});
+        bottomRow.addView(GlassControls.wrap(send,22f,true),new LinearLayout.LayoutParams(dp(42),dp(42)));
+
+        bottomBarContainer.addView(bottomRow,new LinearLayout.LayoutParams(-1,-2));
+        floatChatControls(header,workspaceTabs,bottomBarContainer);
+    }
+    private android.graphics.drawable.GradientDrawable edgeFade(boolean top){
+        int color=AgentStyle.BACK&0x00ffffff;
+        int[] colors=top?new int[]{color|0x99000000,color|0x44000000,color}:new int[]{color,color|0x33000000,color|0x88000000};
+        return new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,colors);
+    }
+    private void floatChatControls(View header,View tabs,LinearLayout input){
+        page.removeView(header);if(tabs!=null)page.removeView(tabs);page.removeView(body);root.removeView(page);root.setBackgroundColor(AgentStyle.BACK);
+        FrameLayout viewport=new FrameLayout(this);root.addView(viewport,new FrameLayout.LayoutParams(-1,-1));viewport.addView(body,new FrameLayout.LayoutParams(-1,-1));
+        int controlsHeight=dp(tabs==null?56:116);ScrollView scroll=chatScroll;scroll.setClipToPadding(false);
+        FrameLayout top=new FrameLayout(this);top.setBackground(edgeFade(true));LinearLayout controls=column();controls.addView(header,new LinearLayout.LayoutParams(-1,dp(56)));if(tabs!=null)controls.addView(tabs,new LinearLayout.LayoutParams(-1,dp(60)));top.addView(controls,new FrameLayout.LayoutParams(-1,-2));viewport.addView(top,new FrameLayout.LayoutParams(-1,controlsHeight+dp(24),Gravity.TOP));
+        LinearLayout bottomShade=column();bottomShade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);View feather=new View(this);feather.setBackground(edgeFade(false));bottomShade.addView(feather,new LinearLayout.LayoutParams(-1,0));View below=new View(this);below.setBackgroundColor((AgentStyle.BACK&0x00ffffff)|0x88000000);bottomShade.addView(below,new LinearLayout.LayoutParams(-1,0));viewport.addView(bottomShade,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        input.setPadding(dp(12),dp(16),dp(12),dp(4));input.setBackground(null);viewport.addView(input,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        AgentIcon down=new AgentIcon(this,"down","Jump to latest message",()->chatScroll.latest());View jump=GlassControls.wrap(down,24f,false);jumpToLatest=jump;jump.setVisibility(follow?View.GONE:View.VISIBLE);FrameLayout.LayoutParams jumpPosition=new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);viewport.addView(jump,jumpPosition);
+        int[] safe={controlsHeight+dp(8),0};
+        Runnable updatePadding=()->{if(feather.getLayoutParams().height!=input.getHeight())feather.setLayoutParams(new LinearLayout.LayoutParams(-1,input.getHeight()));if(below.getLayoutParams().height!=safe[1])below.setLayoutParams(new LinearLayout.LayoutParams(-1,safe[1]));int bottom=input.getHeight()+safe[1]+dp(8);FrameLayout.LayoutParams jumpParams=(FrameLayout.LayoutParams)jump.getLayoutParams();if(jumpParams.bottomMargin!=bottom+dp(8)){jumpParams.bottomMargin=bottom+dp(8);jump.setLayoutParams(jumpParams);}if(scroll.getPaddingTop()!=safe[0]||scroll.getPaddingBottom()!=bottom){boolean atEnd=follow;scroll.setPadding(0,safe[0],0,bottom);if(atEnd)scroll.requestLayout();}};
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(viewport,(view,insets)->{
+            androidx.core.graphics.Insets bars=insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars()|androidx.core.view.WindowInsetsCompat.Type.displayCutout());int bottom=Math.max(bars.bottom,insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom);
+            FrameLayout.LayoutParams position=(FrameLayout.LayoutParams)controls.getLayoutParams();position.leftMargin=dp(12)+bars.left;position.rightMargin=dp(12)+bars.right;position.topMargin=bars.top+dp(8);controls.setLayoutParams(position);
+            FrameLayout.LayoutParams topPosition=(FrameLayout.LayoutParams)top.getLayoutParams();topPosition.height=position.topMargin+controlsHeight+dp(16);top.setLayoutParams(topPosition);
+            FrameLayout.LayoutParams inputPosition=(FrameLayout.LayoutParams)input.getLayoutParams();inputPosition.bottomMargin=bottom;input.setLayoutParams(inputPosition);input.setPadding(dp(12)+bars.left,dp(16),dp(12)+bars.right,dp(4));
+            safe[0]=position.topMargin+controlsHeight;safe[1]=bottom;updatePadding.run();return androidx.core.view.WindowInsetsCompat.CONSUMED;
+        });
+        input.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->updatePadding.run());
+        viewport.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(follow&&b-t!=ob-ot)scroll.requestLayout();});androidx.core.view.ViewCompat.requestApplyInsets(viewport);
+    }
+    private void dock(){
+        int tab=screen.equals("Marketplace")?1:screen.equals("Browser")&&selected.isEmpty()?2:screen.equals("Terminal")&&selected.isEmpty()?3:(screen.equals("Settings")||settingsChild())?4:0;
+        dockOverlay=new FrameLayout(this);View fade=new View(this);fade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        fade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{AgentStyle.BACK&0x00ffffff,(AgentStyle.BACK&0x00ffffff)|0x33000000,(AgentStyle.BACK&0x00ffffff)|0x66000000}));dockOverlay.addView(fade,new FrameLayout.LayoutParams(-1,-1));
+        dockOverlay.addView(GlassDock.create(this,AgentStyle.dark,tab,index->{
+            if(index==0)open("");
+            if(index==1)showScreen("Marketplace");
+            if(index==2){saveDraft();composer=null;selected="";detail=null;showScreen("Browser");}
+            if(index==3){saveDraft();composer=null;selected="";detail=null;showScreen("Terminal");}
+            if(index==4)showScreen("Settings");
+        }),new FrameLayout.LayoutParams(-1,dp(78),Gravity.BOTTOM));
+        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(-1,dp(112),Gravity.BOTTOM);root.addView(dockOverlay,position);WindowInsets insets=root.getRootWindowInsets();if(insets!=null)positionDock(Build.VERSION.SDK_INT>=30?insets.getInsets(WindowInsets.Type.navigationBars()).bottom:insets.getStableInsetBottom());
+    }
+    private void positionDock(int navigation){
+        if(dockOverlay==null||dockOverlay.getLayoutParams()==null)return;
+        FrameLayout.LayoutParams frame=(FrameLayout.LayoutParams)dockOverlay.getLayoutParams();frame.height=dp(112)+navigation;frame.bottomMargin=0;dockOverlay.setLayoutParams(frame);
+        View bar=dockOverlay.getChildAt(1);if(bar!=null){FrameLayout.LayoutParams position=(FrameLayout.LayoutParams)bar.getLayoutParams();position.bottomMargin=navigation;bar.setLayoutParams(position);}
+    }
+    private void newConversation(){
+        ModernSheet.newConversation(this,()->editBot(null),this::createGroup);
+    }
+    void settingsConnections(LinearLayout content){
+        content.addView(text("Connections & sharing",20));
+        button(content,"MCP connections",this::connections,false);
+        button(content,"Servers & sharing",()->showScreen("Servers"),false);
+    }
+    void chooseAppearance(){appearance();}
+    void openMainTerminal(){saveDraft();composer=null;selected="";detail=null;showScreen("Terminal");}
+    private void appearance(){
+        String[] choices={"System","Light","Dark"};
+        new AlertDialog.Builder(this).setTitle("Appearance").setSingleChoiceItems(choices,Arrays.asList("system","light","dark").indexOf(getSharedPreferences("appearance",0).getString("theme","system")),(d,n)->{
+            getSharedPreferences("appearance",0).edit().putString("theme",choices[n].toLowerCase(Locale.ROOT)).apply();
+            d.dismiss();recreate();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void marketplace(){if(marketplaceUi==null)marketplaceUi=new MarketplaceUi(this);marketplaceUi.show(body);}
+    private void createGroup(){
+        AgentSheet sheet=new AgentSheet(this,"Create group");LinearLayout form=sheet.content;EditText name=field(form,"Group name","",false);form.addView(muted("Choose the bots to include.",13));
+        JSONArray bots=state.optJSONArray("bots");Map<String,CheckBox> selectedBots=new LinkedHashMap<>();
+        if(bots!=null)for(int i=0;i<bots.length();i++){JSONObject bot=bots.optJSONObject(i);CheckBox check=new CheckBox(this);check.setText(bot.optString("name"));check.setTextColor(AgentStyle.TEXT);check.setTypeface(AgentStyle.font(this));check.setLetterSpacing(-0.06f);form.addView(check);selectedBots.put(bot.optString("id"),check);}
+        sheet.action("Create group",()->{if(name.getText().toString().trim().isEmpty()){name.setError("Enter a group name");return;}JSONArray ids=new JSONArray();for(Map.Entry<String,CheckBox> entry:selectedBots.entrySet())if(entry.getValue().isChecked())ids.put(entry.getKey());marketplaceRequest("POST","/groups",json("name",name.getText().toString().trim(),"botIds",ids),value->{sheet.dialog.dismiss();openGroup(((JSONObject)value).optString("id"));},error->AgentSheet.message(this,"Couldn't create group",error));},true);sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+    }
+    private void openGroup(String id){
+        request("GET","/groups/"+id,null,v->{
+            JSONObject group=(JSONObject)v;LinearLayout contents=column();
+            ScrollView scroll=new ScrollView(this);LinearLayout messages=column();scroll.addView(messages);
+            contents.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            JSONArray history=group.optJSONArray("messages");
+            if(history!=null)for(int i=0;i<history.length();i++){
+                JSONObject m=history.optJSONObject(i);
+                messages.addView(text(m.optString("botName",m.optString("role"))+"\n"+m.optString("text"),14));
+            }
+            EditText input=new EditText(this);AgentStyle.input(input);input.setHint("Message the group...");
+            contents.addView(input);
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle(group.optJSONObject("group").optString("name","Bot group")).setView(contents).setPositiveButton("Send",null).setNegativeButton("Close",null).create();
+            dialog.setOnShowListener(d->{
+                dialog.getWindow().setLayout(-1,(int)(getResources().getDisplayMetrics().heightPixels*.8));
+                Button closeBtn=dialog.getButton(DialogInterface.BUTTON_NEGATIVE);
+                if(closeBtn!=null){
+                    closeBtn.setAllCaps(false);
+                    closeBtn.setText("Close");
+                    closeBtn.setContentDescription("Close");
+                }
+                dialog.getButton(-1).setOnClickListener(w->request("POST","/groups/"+id+"/messages",json("text",input.getText().toString()),r->{dialog.dismiss();openGroup(id);}));
+            });
+            dialog.show();
+            final Runnable[] pollGroup={null};
+            pollGroup[0]=()->{
+                if(!dialog.isShowing()||!visible)return;
+                requestQuiet("GET","/groups/"+id,null,next->{
+                    if(!dialog.isShowing())return;
+                    messages.removeAllViews();JSONArray entries=((JSONObject)next).optJSONArray("messages");
+                    if(entries!=null)for(int k=0;k<entries.length();k++){
+                        JSONObject message=entries.optJSONObject(k);messages.addView(muted(message.optString("botName",message.optString("role")),11));
+                        TextView text=text("",14);markdown.set(text,message.optString("text"));messages.addView(text);
+                    }
+                    main.postDelayed(pollGroup[0],1000);
+                },()->{});
+            };main.postDelayed(pollGroup[0],1000);
+        });
+    }
+    private void inbox(){
+        if(homeResults!=null&&homeResults.isAttachedToWindow()){renderInbox(homeResults);return;}
+        body.removeAllViews();LinearLayout list=column();homeResults=list;
+        body.addView(new AgentSearchBar(this,"Search bots and groups",homeSearchQuery,value->{homeSearchQuery=value;renderInbox(list);}));
+        ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);scroll.setPadding(0,0,0,dp(96));scroll.addView(list);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));renderInbox(list);
+    }
+    private void renderInbox(LinearLayout list){
+        list.removeAllViews();String query=homeSearchQuery.trim().toLowerCase(Locale.ROOT);int shown=0;
+        JSONArray groups=state.optJSONArray("groups");
+        if(groups!=null)for(int n=0;n<groups.length();n++){
+            JSONObject group=groups.optJSONObject(n);if(!group.optString("name").toLowerCase(Locale.ROOT).contains(query))continue;
+            button(list,"Group: "+group.optString("name"),()->openGroup(group.optString("id")),false);shown++;
+        }
+        JSONArray bots=state.optJSONArray("bots");
+        if(bots==null||bots.length()==0){
+            if(!query.isEmpty()){list.addView(muted("No conversations found",14));return;}
+            LinearLayout hero=column();AgentStyle.card(hero);hero.setPadding(dp(18),dp(20),dp(18),dp(20));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(12),0,dp(12));hero.setLayoutParams(lp);
+            hero.addView(text("Meet your local bots",22));
+            hero.addView(muted("Give a bot a name and instructions. Every bot can code, browse and use your phone directly on this device.",14));
+            hero.addView(muted("Tap + to create a bot or group.",13));
+            list.addView(hero);
+            return;
+        }
+
+        // Newest conversation first, independent of whether its latest sender was the owner or bot.
+        ArrayList<JSONObject> orderedBots=new ArrayList<>();for(int i=0;i<bots.length();i++)orderedBots.add(bots.optJSONObject(i));orderedBots.sort(Comparator.comparingLong((JSONObject bot)->{JSONObject recent=bot.optJSONObject("lastMessage");return recent==null?bot.optLong("created"):recent.optLong("time",bot.optLong("created"));}).reversed());
+        for(JSONObject bot:orderedBots){
+            JSONObject recent=bot.optJSONObject("lastMessage");
+            String terms=bot.optString("name")+" "+bot.optString("role")+" "+(recent==null?"":recent.optString("text"));if(!terms.toLowerCase(Locale.ROOT).contains(query))continue;shown++;
+            LinearLayout card=column();
+            card.setPadding(dp(8),dp(18),0,dp(18));
+            card.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
+            android.util.TypedValue ripple=new android.util.TypedValue();getTheme().resolveAttribute(android.R.attr.selectableItemBackground,ripple,true);card.setBackgroundResource(ripple.resourceId);
+            
+            LinearLayout item=row();
+            WorkingAvatarView avatarView=new WorkingAvatarView(this,bot,20);avatarView.setWorking(bot.optJSONObject("active")!=null);
+            item.addView(avatarView,new LinearLayout.LayoutParams(dp(60),dp(60)));
+            
+            LinearLayout copy=column();copy.setPadding(dp(12),0,dp(8),0);
+            LinearLayout title=row();
+            TextView name=text(bot.optString("name"),20);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            
+            copy.addView(title);
+            
+            JSONObject last=bot.optJSONObject("lastMessage");
+            JSONObject progress=bot.optJSONObject("progress");String snippet=last==null?bot.optString("role"):last.optString("text");if(bot.optJSONObject("active")!=null&&progress!=null){if(!progress.optString("text").isEmpty())snippet=progress.optString("text");else if(!progress.optString("tool").isEmpty())snippet="Using "+progress.optString("tool").replace('_',' ');}
+            TextView preview=muted(snippet.replaceAll("\\s+"," ").trim(),12);
+            preview.setSingleLine(true);preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            copy.addView(preview);
+            item.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout metadata=column();metadata.setGravity(Gravity.END);metadata.setPadding(0,dp(4),0,0);
+            if(last!=null&&last.optLong("time")>0){long timestamp=last.optLong("time");String format=android.text.format.DateUtils.isToday(timestamp)?"h:mm a":"MMM d";TextView time=muted(new java.text.SimpleDateFormat(format,Locale.getDefault()).format(new Date(timestamp)),10);time.setPadding(0,0,0,dp(7));time.setGravity(Gravity.END);time.setSingleLine(true);metadata.addView(time);}
+            LinearLayout indicators=row();indicators.setGravity(Gravity.END);
+            int unread=bot.optInt("unreadCount");if(unread>0){TextView badge=text(unread>99?"99+":String.valueOf(unread),11);badge.setTypeface(AgentStyle.font(this),Typeface.BOLD);badge.setTextColor(0xffffffff);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(6),0,dp(6),0);badge.setMinWidth(dp(22));badge.setBackground(AgentStyle.surface(this,AgentStyle.BLUE,12,false));badge.setContentDescription(unread+" unread messages");indicators.addView(badge,new LinearLayout.LayoutParams(-2,dp(22)));}
+            metadata.addView(indicators,new LinearLayout.LayoutParams(-1,dp(24)));item.addView(metadata,new LinearLayout.LayoutParams(dp(62),-2));
+            card.addView(item);
+            card.setTag("bot-row-"+bot.optString("id"));card.setOnClickListener(v->open(bot.optString("id")));
+            list.addView(card);
+            View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);
+            LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));rule.setMargins(dp(8),0,dp(8),0);list.addView(divider,rule);
+        }
+        if(shown==0)list.addView(muted("No conversations found",14));
+    }
+    public void copyConversation(){
+        if(detail==null)return;JSONArray messages=detail.optJSONArray("messages");StringBuilder text=new StringBuilder();if(messages!=null)for(int i=0;i<messages.length();i++){JSONObject message=messages.optJSONObject(i);if(message!=null)text.append(message.optString("role")).append(": ").append(message.optString("text")).append("\n\n");}
+        getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Bot conversation",text.toString()));Toast.makeText(this,"Conversation copied",Toast.LENGTH_SHORT).show();
+    }
+    private void send(){
+        String value=composer.getText().toString().trim();if(value.isEmpty())return;
+        if(state.optJSONObject("settings").optString("executionProvider","byok").equals("byok")&&!state.optJSONObject("settings").optBoolean("hasActiveKey",state.optJSONObject("settings").optBoolean("hasKey"))){
+            new AlertDialog.Builder(this).setTitle("Connect your model").setMessage("Save your BYOK connection before sending tasks. Your draft will be kept.").setPositiveButton("Open settings",(d,n)->showScreen("Settings")).setNegativeButton("Cancel",null).show();
+            return;
+        }
+        String id=selected;
+        request("POST","/bots/"+id+"/messages",json("text",replyQuote.isEmpty()?value:replyQuote+"\n\n"+value),v->{
+            replyQuote="";if(replyBanner!=null){replyBanner.setVisibility(View.GONE);replyBanner.removeAllViews();}
+            if(id.equals(selected)&&composer!=null){composer.setText("");if(chatScroll!=null)chatScroll.latest();}
+            draft="";getSharedPreferences("bot-chats",0).edit().remove("draft-"+id).apply();
+            request("POST","/bots/"+id+"/resume",json(),r->refresh(false));
+        });
+    }
+    private void setReplyQuote(String author, String snippet){
+        if(replyBanner==null)return;
+        replyQuote="> "+author+": "+snippet.substring(0,Math.min(800,snippet.length())).replace("\n","\n> ");
+        replyBanner.removeAllViews();
+        replyBanner.setVisibility(View.VISIBLE);
+        View bar=new View(this);bar.setBackgroundColor(0xFF007AFF);
+        replyBanner.addView(bar,new LinearLayout.LayoutParams(dp(3),-1));
+        LinearLayout textCol=column();textCol.setPadding(dp(8),0,dp(8),0);
+        TextView title=text("Replying to "+author,12);title.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+        textCol.addView(title);
+        TextView quote=muted(snippet.replace("\n"," "),11);quote.setMaxLines(1);
+        textCol.addView(quote);
+        replyBanner.addView(textCol,new LinearLayout.LayoutParams(0,-2,1));
+        AgentIcon close=new AgentIcon(this,"close","Cancel reply",()->{
+            replyQuote="";replyBanner.setVisibility(View.GONE);
+            replyBanner.removeAllViews();
+        });
+        replyBanner.addView(close,new LinearLayout.LayoutParams(dp(28),dp(28)));
+    }
+    private void bubble(String value,boolean user){
+        bubble(value,user,true,true);
+    }
+    private void bubble(String value,boolean user,boolean isFirst,boolean isLast){bubble(value,user,isFirst,isLast,System.currentTimeMillis());}
+    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time){
+        String botName=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("name"):"";
+        String botAvatar=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("avatar",""):"";
+        String botAccent=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("accent","#007AFF"):"#007AFF";
+        CompoundMessaging.renderBubble(this,thread,value,user,isFirst,isLast,botName,botAvatar,botAccent,markdown,time,(author,snippet)->{
+            setReplyQuote(author,snippet);
+        });
+    }
+    private void renderThread(){
+        if(thread==null||detail==null||!screen.equals("Chat"))return;
+        chatScroll.beginUpdate();
+        JSONObject bot=detail.optJSONObject("bot");JSONArray messages=detail.optJSONArray("messages");
+        ArrayList<String> nextRows=new ArrayList<>();for(int i=0;i<messages.length();i++)nextRows.add(messages.optJSONObject(i).toString()+"|"+(i>0?messages.optJSONObject(i-1).optString("role"):"")+"|"+(i+1<messages.length()?messages.optJSONObject(i+1).optString("role"):"")+"|"+bot.optString("avatar")+"|"+bot.optString("accent"));
+        int stable=0;while(stable<messageRows.size()&&stable<nextRows.size()&&stable<thread.getChildCount()&&messageRows.get(stable).equals(nextRows.get(stable)))stable++;if(thread.getChildCount()>stable)thread.removeViews(stable,thread.getChildCount()-stable);messageRows.clear();messageRows.addAll(nextRows);
+        for(int i=stable;i<messages.length();i++){
+            JSONObject message=messages.optJSONObject(i);
+            boolean welcome=i==0&&message.optString("role").equals("system")&&message.optString("jobId").isEmpty();
+            if(message.optString("role").equals("system")&&!welcome){
+                bubble(message.optString("text"),false,true,true,message.optLong("time"));
+            }else{
+                boolean isUser=message.optString("role").equals("user");
+                boolean isFirst=i==0||!messages.optJSONObject(i-1).optString("role").equals(message.optString("role"));
+                boolean isLast=i==messages.length()-1||!messages.optJSONObject(i+1).optString("role").equals(message.optString("role"));
+                bubble(message.optString("text"),isUser,isFirst,isLast,message.optLong("time"));
+            }
+        }
+        JSONObject session=detail.optJSONObject("session");
+        if(session!=null){
+            JSONObject streaming=session.optJSONObject("streaming");
+            if(streaming!=null){
+                StringBuilder output=new StringBuilder();JSONArray parts=streaming.optJSONArray("content");
+                if(parts!=null)for(int i=0;i<parts.length();i++)if(parts.optJSONObject(i).optString("type").equals("text"))output.append(parts.optJSONObject(i).optString("text"));
+                if(output.length()>0)bubble(output.toString(),false,true,true);
+            }
+            JSONArray history=session.optJSONArray("progressHistory");if(history!=null&&history.length()>0){TextView earlier=muted("Earlier activity ("+history.length()+" runs)",12);earlier.setOnClickListener(v->{AgentSheet sheet=new AgentSheet(this,"Activity history");for(int i=history.length()-1;i>=0;i--){JSONObject run=history.optJSONObject(i);JSONArray calls=run.optJSONArray("tools");Button item=button(sheet.content,run.optString("status")+" - "+(calls==null?0:calls.length())+" tools",()->showRunDetails(run),false);}sheet.show();});thread.addView(earlier);}renderRunActivity(session.optJSONObject("progress"));
+            JSONArray approvals=session.optJSONArray("approvals");
+            if(approvals!=null)for(int i=0;i<approvals.length();i++){
+                JSONObject approval=approvals.optJSONObject(i);
+                thread.addView(text("Allow "+approval.optString("tool")+"?\n"+approval.opt("args"),12));
+                LinearLayout actions=row();thread.addView(actions);
+                for(boolean allow:new boolean[]{true,false})button(actions,allow?"Allow":"Deny",()->request("POST","/approvals/"+approval.optString("id"),json("allow",allow),v->refresh(false)),allow);
+            }
+        }
+        JSONObject phone=detail.optJSONObject("mobileTask");
+        if(phone!=null&&phone.optJSONObject("question")!=null){
+            JSONObject question=phone.optJSONObject("question");bubble(question.optString("text"),false,true,true);
+            EditText reply=new EditText(this);AgentStyle.input(reply);reply.setHint("Reply to your bot...");thread.addView(reply);
+            button(thread,"Send reply",()->{
+                String answer=reply.getText().toString().trim();if(answer.isEmpty())return;
+                startForegroundService(new Intent(this,MobileOverlayService.class).putExtra("taskId",phone.optString("id")).putExtra("expand",true));
+                main.postDelayed(()->request("POST","/mobile/tasks/"+phone.optString("id")+"/answer",json("questionId",question.optString("id"),"text",answer),v->refresh(false)),400);
+            },true);
+        }
+        BotBrowserInstance botBrowser = BotBrowserManager.get().get(selected);
+        if(botBrowser!=null&&botBrowser.isWaitingForHuman()){
+            LinearLayout handoff=column();
+            handoff.setPadding(dp(14),dp(12),dp(14),dp(12));
+            handoff.setBackground(AgentStyle.surface(this,0x28FF9500,16,true));
+            LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);hlp.setMargins(0,dp(6),0,dp(6));
+            handoff.setLayoutParams(hlp);
+            TextView title=text("⚠️ Bot needs your help in Browser",13);title.setTypeface(AgentStyle.font(this),Typeface.BOLD);handoff.addView(title);
+            TextView reason=muted(botBrowser.getHumanRequestReason(),12);reason.setPadding(dp(8),0,dp(8),dp(6));handoff.addView(reason);
+            Button takeControl=button(handoff,"Open Browser & Take Control",()->showScreen("Browser"),true);
+            takeControl.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF9500));
+            thread.addView(handoff);
+        }
+        JSONArray jobs=detail.optJSONArray("jobs");boolean busy=false,paused=false,needsPhoneAccess=false;currentJob=null;
+        if(jobs!=null)for(int i=0;i<jobs.length();i++){
+            JSONObject job=jobs.optJSONObject(i);String status=job.optString("status");
+            if(Arrays.asList("completed","cancelled","failed").contains(status))continue;
+            busy|=Arrays.asList("running","arming","waiting").contains(status);if(currentJob==null&&Arrays.asList("running","arming","waiting").contains(status))currentJob=job;paused|=status.equals("paused");
+            needsPhoneAccess|=job.optBoolean("phoneArming");
+        }
+        chatBusy=busy;updateComposerAction();if(headerAvatar!=null)headerAvatar.setWorking(busy);
+        // The card says which page the bot is on, so it only belongs there while the bot is working.
+        if(botBrowser!=null&&busy&&!botBrowser.getCurrentUrl().equals("about:blank")){
+            LinearLayout liveChip=row();
+            liveChip.setPadding(dp(14),dp(8),dp(10),dp(8));
+            String pageTitle=botBrowser.getCurrentTitle();
+            if(pageTitle==null||pageTitle.trim().isEmpty())pageTitle=botBrowser.getCurrentUrl();
+            TextView liveText=text(pageTitle,12);
+            liveText.setMaxWidth(dp(200));liveText.setSingleLine(true);liveText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            liveChip.addView(liveText);
+            Button viewBtn=button(liveChip,"View live",()->showScreen("Browser"),false);
+            viewBtn.setTextSize(11);
+            // The same liquid glass the activity card wears.
+            View livePanel=GlassControls.wrap(liveChip,20f,false);
+            LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-2,-2);clp.setMargins(0,dp(4),0,dp(4));clp.gravity=Gravity.CENTER_HORIZONTAL;
+            thread.addView(livePanel,clp);
+        }
+        if(needsPhoneAccess){thread.addView(muted("Enable phone permissions and unlock your device to continue.",12));button(thread,"Open Settings",this::showSetup,false);}
+        if(busy){
+            LinearLayout thinking=row();thinking.setClipChildren(false);thinking.setClipToPadding(false);WorkingAvatarView avatar=new WorkingAvatarView(this,bot,13);avatar.setWorking(true);
+            thinking.addView(avatar,new LinearLayout.LayoutParams(dp(30),dp(30)));
+            ShimmerTextView work=new ShimmerTextView(this,"Working");work.active(true);work.setPadding(dp(10),0,dp(10),0);thinking.addView(work);JSONObject progress=session==null?null:session.optJSONObject("progress");long started=progress==null?currentJob.optLong("created"):progress.optLong("started",currentJob.optLong("created"));thinking.addView(new ElapsedTimeView(this,started,System.currentTimeMillis(),true));
+            thread.addView(thinking);
+        }
+        if(paused||!bot.optBoolean("enabled")){
+            LinearLayout controls=row();thread.addView(controls);
+            button(controls,"Resume bot",()->request("POST","/bots/"+selected+"/resume",json(),v->refresh(false)),false);
+            if(paused)button(controls,"Settings",this::showSetup,false);
+        }
+        if(bot.optInt("intervalMinutes")>0)button(thread,"Run routine now",()->request("POST","/bots/"+selected+"/routine/run",json(),v->refresh(false)),false);
+        chatScroll.finishUpdate();
+    }
+    String terminalScope(){return selected.isEmpty()?"root":selected;}
+    String workspaceFilesTitle(){JSONObject bot=detail==null?null:detail.optJSONObject("bot");return (bot==null?"Workspace":bot.optString("name","Bot"))+" files";}
+    private String toolLabel(JSONObject tool){
+        String name=tool.optString("name").replace('_',' '),detail="";try{JSONObject args=new JSONObject(tool.optString("input","{}"));detail=args.optString("command",args.optString("path",args.optString("query",args.optString("url",""))));}catch(Exception ignored){}return detail.isEmpty()?name:detail.replaceAll("\\s+"," ").trim();
+    }
+    private void showFileChange(JSONObject change){
+        AgentSheet sheet=new AgentSheet(this,change.optString("path"));TextView counts=text("+"+change.optInt("added")+" added  /  -"+change.optInt("removed")+" removed",13);sheet.content.addView(counts);
+        String patch=change.optString("diff");android.text.SpannableString colored=new android.text.SpannableString(patch);int offset=0;for(String line:patch.split("\\n",-1)){int color=line.startsWith("+")? (AgentStyle.dark?0xff6ee7a0:0xff15783e):line.startsWith("-")?(AgentStyle.dark?0xfffda4af:0xffb42338):AgentStyle.TEXT;if(offset+line.length()<=colored.length())colored.setSpan(new android.text.style.ForegroundColorSpan(color),offset,offset+line.length(),0);offset+=line.length()+1;}
+        TextView diff=text("",12);diff.setTypeface(Typeface.MONOSPACE);diff.setLetterSpacing(0);diff.setText(colored);diff.setTextIsSelectable(true);HorizontalScrollView scroll=new HorizontalScrollView(this);scroll.addView(diff);sheet.content.addView(scroll);if(change.optBoolean("truncated"))sheet.content.addView(muted("Patch preview shortened. Line counts cover the full edit.",12));sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
+    }
+    private void addFileChanges(LinearLayout parent,JSONObject tool){
+        JSONArray changes=tool.optJSONArray("changes");if(changes==null)return;for(int i=0;i<changes.length();i++){JSONObject change=changes.optJSONObject(i);LinearLayout file=row();file.setPadding(0,dp(8),0,dp(8));TextView path=text(change.optString("path"),12);path.setSingleLine(true);path.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);file.addView(path,new LinearLayout.LayoutParams(0,-2,1));TextView added=text("+"+change.optInt("added"),12);added.setTextColor(AgentStyle.dark?0xff6ee7a0:0xff15783e);added.setPadding(dp(8),0,dp(8),0);file.addView(added);TextView removed=text("-"+change.optInt("removed"),12);removed.setTextColor(AgentStyle.dark?0xfffda4af:0xffb42338);file.addView(removed);file.setContentDescription(change.optString("path")+", "+change.optInt("added")+" lines added, "+change.optInt("removed")+" removed. Open diff");file.setOnClickListener(v->showFileChange(change));parent.addView(file);}
+    }
+    private void showToolDetails(JSONObject tool){
+        AgentSheet sheet=new AgentSheet(this,tool.optString("name"));sheet.content.addView(muted(tool.optString("status"),12));addFileChanges(sheet.content,tool);for(String field:new String[]{"input","output"})if(!tool.optString(field).isEmpty()){sheet.content.addView(text(field.equals("input")?"Input":"Output",14));TextView value=text(tool.optString(field),12);value.setTextIsSelectable(true);sheet.content.addView(value);}sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
+    }
+    private void showRunDetails(JSONObject progress){
+        AgentSheet sheet=new AgentSheet(this,"Activity details");if(!progress.optString("thinking").isEmpty()){sheet.content.addView(text("Thinking",15));TextView thoughts=text(progress.optString("thinking"),12);thoughts.setTextIsSelectable(true);sheet.content.addView(thoughts);}JSONArray tools=progress.optJSONArray("tools");if(tools!=null)for(int i=0;i<tools.length();i++){JSONObject tool=tools.optJSONObject(i);Button call=button(sheet.content,toolLabel(tool)+" - "+tool.optString("status"),()->showToolDetails(tool),false);call.setMaxLines(2);}sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
+    }
+    private void renderRunActivity(JSONObject progress){
+        if(progress==null)return;JSONArray tools=progress.optJSONArray("tools");String thinking=progress.optString("thinking");int count=tools==null?0:tools.length();if(count==0&&thinking.isEmpty())return;
+        String key="activity-"+progress.optString("id");boolean working=progress.optString("status").equals("working"),expanded=working||getSharedPreferences("bot-activity",0).getBoolean(key,false);
+        LinearLayout activity=column();activity.setPadding(dp(14),dp(12),dp(14),dp(12));LinearLayout header=row();ShimmerTextView heading=new ShimmerTextView(this,working?(thinking.isEmpty()?"Working":"Thinking"):"Activity");heading.active(working);heading.setTypeface(AgentStyle.font(this),Typeface.BOLD);heading.setTextSize(13);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));long started=progress.optLong("started",progress.optLong("updated"));header.addView(new ElapsedTimeView(this,started,progress.optLong("updated"),working));activity.addView(header);View.OnClickListener toggle=v->{if(working)showRunDetails(progress);else{getSharedPreferences("bot-activity",0).edit().putBoolean(key,!expanded).apply();renderThread();}};header.setOnClickListener(toggle);activity.setOnClickListener(toggle);
+        if(expanded){
+            if(!thinking.isEmpty()){TextView stream=muted(working?thinking.substring(Math.max(0,thinking.length()-1000)):thinking,12);stream.setPadding(0,dp(10),0,dp(6));stream.setMaxLines(4);stream.setEllipsize(android.text.TextUtils.TruncateAt.END);activity.addView(stream);stream.setOnClickListener(v->showRunDetails(progress));}
+            int start=Math.max(0,count-4);if(start>0){TextView earlier=muted(start+" earlier tool calls",11);earlier.setPadding(0,dp(8),0,dp(6));earlier.setOnClickListener(v->showRunDetails(progress));activity.addView(earlier);}
+            if(tools!=null)for(int i=start;i<count;i++){
+                JSONObject tool=tools.optJSONObject(i);boolean running=tool.optString("status").equals("running");LinearLayout call=row();call.setPadding(0,dp(7),0,dp(7));if(running){ProgressBar pulse=new ProgressBar(this,null,android.R.attr.progressBarStyleSmall);pulse.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(AgentStyle.BLUE));call.addView(pulse,new LinearLayout.LayoutParams(dp(16),dp(16)));}else{TextView mark=muted(tool.optString("status").equals("error")?"!":"\u2022",12);mark.setPadding(0,0,0,0);mark.setGravity(Gravity.CENTER);call.addView(mark,new LinearLayout.LayoutParams(dp(16),dp(16)));}
+                TextView label=running?new ShimmerTextView(this,toolLabel(tool)):muted(toolLabel(tool),12);if(label instanceof ShimmerTextView)((ShimmerTextView)label).active(true);label.setPadding(dp(10),0,dp(6),0);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);call.addView(label,new LinearLayout.LayoutParams(0,-2,1));TextView state=muted(running?"Running":tool.optString("status").equals("done")?"Done":tool.optString("status"),10);state.setPadding(dp(4),0,0,0);call.addView(state);call.setOnClickListener(v->showToolDetails(tool));activity.addView(call);
+            }
+        }else activity.addView(muted(count>0?count+" tool calls - tap to expand":"Thinking saved - tap to expand",11));
+        if(expanded&&tools!=null)for(int i=Math.max(0,count-8);i<count;i++)addFileChanges(activity,tools.optJSONObject(i));
+        View panel=GlassControls.wrap(activity,20f,false);LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(!working&&!expanded?Math.min(dp(280),getResources().getDisplayMetrics().widthPixels-dp(72)):-1,-2);size.gravity=Gravity.CENTER_HORIZONTAL;size.setMargins(dp(12),dp(6),dp(12),dp(10));thread.addView(panel,size);
+    }
+    private void updateComposerAction(){
+        if(composerAction==null||composer==null)return;boolean text=!composer.getText().toString().trim().isEmpty(),stop=chatBusy&&!text;composerAction.setSymbol(stop?"stop":"send");composerAction.setContentDescription(stop?"Stop current task":"Send to bot");composerAction.setEnabled(stop||text);
+    }
+    private void handleComposerAction(){
+        if(chatBusy&&composer!=null&&composer.getText().toString().trim().isEmpty()){if(currentJob!=null)request("POST","/bots/"+selected+"/jobs/"+currentJob.optString("id")+"/cancel",json(),value->refresh(false));}else send();
+    }
+    private void markChatRead(){
+        if(!visible||!screen.equals("Chat")||selected.isEmpty()||detail==null||!follow||!pendingRead.isEmpty())return;
+        JSONArray messages=detail.optJSONArray("messages");JSONObject bot=detail.optJSONObject("bot");if(messages==null||messages.length()==0||bot==null)return;
+        String id=messages.optJSONObject(messages.length()-1).optString("id");if(id.isEmpty()||id.equals(bot.optString("lastReadMessageId")))return;
+        pendingRead=id;requestQuiet("POST","/bots/"+selected+"/read",json("messageId",id),value->pendingRead="",()->pendingRead="");
+    }
+    private int accent(String value){try{return android.graphics.Color.parseColor(value);}catch(Exception e){return 0xff007AFF;}}
+    private void editBot(JSONObject bot){
+        boolean create=bot==null;
+
+        AgentSheet sheet=new AgentSheet(this,create?"Create a bot":"Bot profile");
+        LinearLayout form=sheet.content;
+        EditText name=field(form,"Name",create?"":bot.optString("name"),false);
+        final boolean[] appearanceChanged={false};
+
+        final String[] selectedShape={"cercle"};
+        final String[] selectedColor={create?"#3b93f0":bot.optString("accent","#3b93f0")};
+        final String[] selectedExpression={"neutre"};
+
+        if(!create&&bot.optString("avatar").startsWith("bloub:")){
+            String[] parts=bot.optString("avatar").split(":");
+            if(parts.length>1)selectedShape[0]=parts[1];
+            if(parts.length>2)selectedExpression[0]=parts[2];
+            selectedColor[0]=bot.optString("accent","#3b93f0");
+        }
+
+        // Live Hero Avatar Preview
+        FrameLayout previewBox=new FrameLayout(this);
+        previewBox.setPadding(0,dp(4),0,dp(12));
+        BloubView bloubPreview=new BloubView(this);
+        bloubPreview.setShapeId(selectedShape[0]);
+        bloubPreview.setColorHex(selectedColor[0]);
+        bloubPreview.setExpressionId(selectedExpression[0]);
+        previewBox.addView(bloubPreview,new FrameLayout.LayoutParams(dp(90),dp(90),Gravity.CENTER));
+        form.addView(previewBox);
+
+        // Bloub Section 1: Body Shape
+        form.addView(text("Body shape",13));
+        LinearLayout shapeGrid=column();
+        form.addView(shapeGrid);
+        LinearLayout shapeRow=null;
+
+        List<TextView> shapeChips=new ArrayList<>();
+        for(BloubView.Companion.ShapeOption opt:BloubView.Companion.getSHAPES()){
+            if(shapeChips.size()%4==0){shapeRow=row();shapeGrid.addView(shapeRow,new LinearLayout.LayoutParams(-1,-2));}
+            TextView chip=text(opt.getLabel(),12);
+            chip.setPadding(dp(12),dp(6),dp(12),dp(6));
+            chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+            chip.setBackground(AgentStyle.surface(this,selectedShape[0].equals(opt.getId())?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+            chip.setTextColor(selectedShape[0].equals(opt.getId())?0xFFFFFFFF:AgentStyle.MUTED);
+            chip.setOnClickListener(v->{
+                appearanceChanged[0]=true;selectedShape[0]=opt.getId();
+                bloubPreview.setShapeId(opt.getId());
+                for(int i=0;i<shapeChips.size();i++){
+                    boolean sel=BloubView.Companion.getSHAPES().get(i).getId().equals(opt.getId());
+                    shapeChips.get(i).setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+                    shapeChips.get(i).setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
+                }
+            });
+            chip.setGravity(Gravity.CENTER);chip.setPadding(dp(4),dp(8),dp(4),dp(8));
+            shapeChips.add(chip);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+            lp.setMargins(dp(2),dp(4),dp(2),dp(4));
+            shapeRow.addView(chip,lp);
+        }
+
+        // Bloub Section 2: Skin Color
+        form.addView(text("Avatar Color",13));
+        HorizontalScrollView colorScroll=new HorizontalScrollView(this);
+        colorScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout colorRow=row();
+        colorRow.setPadding(dp(2),dp(4),dp(2),dp(8));
+        colorScroll.addView(colorRow);
+        form.addView(colorScroll);
+
+        List<FrameLayout> colorDots=new ArrayList<>();
+        for(BloubView.Companion.ColorOption opt:BloubView.Companion.getCOLORS()){
+            FrameLayout dotContainer=new FrameLayout(this);
+            int parsed;
+            try{parsed=android.graphics.Color.parseColor(opt.getHex());}catch(Exception e){parsed=0xFF3B93F0;}
+            dotContainer.setBackground(AgentStyle.surface(this,selectedColor[0].equalsIgnoreCase(opt.getHex())?0xFFFFFFFF:0x00000000,18,false));
+            dotContainer.setPadding(dp(3),dp(3),dp(3),dp(3));
+
+            View innerDot=new View(this);
+            innerDot.setBackground(AgentStyle.surface(this,parsed,15,false));
+            dotContainer.addView(innerDot,new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER));
+
+            dotContainer.setOnClickListener(v->{
+                appearanceChanged[0]=true;selectedColor[0]=opt.getHex();
+                bloubPreview.setColorHex(opt.getHex());
+                for(int i=0;i<colorDots.size();i++){
+                    boolean sel=BloubView.Companion.getCOLORS().get(i).getHex().equalsIgnoreCase(opt.getHex());
+                    colorDots.get(i).setBackground(AgentStyle.surface(this,sel?0xFFFFFFFF:0x00000000,18,false));
+                }
+            });
+            colorDots.add(dotContainer);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(36),dp(36));
+            lp.rightMargin=dp(6);
+            colorRow.addView(dotContainer,lp);
+        }
+
+        // Bloub Section 3: Expression
+        form.addView(text("Rest Expression",13));
+        HorizontalScrollView expScroll=new HorizontalScrollView(this);
+        expScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout expRow=row();
+        expRow.setPadding(dp(2),dp(4),dp(2),dp(8));
+        expScroll.addView(expRow);
+        form.addView(expScroll);
+
+        List<TextView> expChips=new ArrayList<>();
+        for(BloubView.Companion.ExpressionOption opt:BloubView.Companion.getEXPRESSIONS()){
+            TextView chip=text(opt.getLabel(),12);
+            chip.setPadding(dp(12),dp(6),dp(12),dp(6));
+            chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+            chip.setBackground(AgentStyle.surface(this,selectedExpression[0].equals(opt.getId())?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+            chip.setTextColor(selectedExpression[0].equals(opt.getId())?0xFFFFFFFF:AgentStyle.MUTED);
+            chip.setOnClickListener(v->{
+                appearanceChanged[0]=true;selectedExpression[0]=opt.getId();
+                bloubPreview.setExpressionId(opt.getId());
+                for(int i=0;i<expChips.size();i++){
+                    boolean sel=BloubView.Companion.getEXPRESSIONS().get(i).getId().equals(opt.getId());
+                    expChips.get(i).setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+                    expChips.get(i).setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
+                }
+            });
+            expChips.add(chip);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
+            lp.rightMargin=dp(6);
+            expRow.addView(chip,lp);
+        }
+
+        EditText role=field(form,"Instructions",create?"":bot.optString("role"),false);
+        role.setSingleLine(false);
+        role.setMinLines(3);
+        role.setGravity(Gravity.TOP);
+        role.setHint("What should this bot help you with?");
+
+        final boolean[] submitted={false};
+        final Dialog[] dialogRef={sheet.dialog};
+
+        final Runnable submit=()->{
+            if(submitted[0])return;
+            if(name.getText().toString().trim().isEmpty()){name.setError("Enter a bot name");return;}
+            submitted[0]=true;
+            String avatarStr=!create&&!appearanceChanged[0]?bot.optString("avatar"):"bloub:"+selectedShape[0]+":"+selectedExpression[0];
+            String accentStr=selectedColor[0];
+
+            marketplaceRequest(create?"POST":"PUT",create?"/bots":"/bots/"+bot.optString("id"),
+                json("name",name.getText().toString().trim(),
+                     "role",role.getText().toString().trim(),
+                     "avatar",avatarStr,
+                     "accent",accentStr,
+                     "kind","unified",
+                     "allowShell",create||bot.optBoolean("allowShell",true),
+                     "allowUrgent",create||bot.optBoolean("allowUrgent",true),
+                     "dailyLimit",create?0:bot.optInt("dailyLimit",0)),
+                result->{
+                    if(dialogRef[0]!=null)try{dialogRef[0].dismiss();}catch(Exception ignored){}
+                    open(((JSONObject)result).optString("id"));
+                },error->{submitted[0]=false;AgentSheet.message(this,"Couldn't save bot",error);});
+        };
+
+        sheet.action(create?"Create bot":"Save",submit,true);sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+    }
+    private void botOptions(JSONObject bot){
+        LinearLayout form=column();form.setPadding(dp(16),dp(12),dp(16),dp(16));
+        CheckBox shell=new CheckBox(this);shell.setText("Allow shell commands without asking");shell.setTextColor(AgentStyle.TEXT);shell.setChecked(bot.optBoolean("allowShell",true));form.addView(shell);
+        CheckBox urgent=new CheckBox(this);urgent.setText("Allow ringing priority alerts");urgent.setTextColor(AgentStyle.TEXT);urgent.setChecked(bot.optBoolean("allowUrgent",true));form.addView(urgent);
+        EditText interval=field(form,"Routine interval in minutes - 0 = off",bot.optString("intervalMinutes","0"),false),routine=field(form,"Routine task",bot.optString("heartbeat"),false);
+        routine.setSingleLine(false);
+        button(form,"Remove bot",()->new AlertDialog.Builder(this).setTitle("Remove this bot?").setMessage("Its workspace files will be kept.").setPositiveButton("Remove",(d,n)->request("DELETE","/bots/"+bot.optString("id"),null,v->open(""))).setNegativeButton("Cancel",null).show(),false);
+        new AlertDialog.Builder(this).setTitle("Bot preferences").setView(form).setPositiveButton("Save",(d,n)->{
+            try{request("PUT","/bots/"+bot.optString("id"),json("allowShell",shell.isChecked(),"allowUrgent",urgent.isChecked(),"dailyLimit",0,"intervalMinutes",Integer.parseInt(interval.getText().toString()),"heartbeat",routine.getText().toString()),v->refresh(false));}catch(Exception e){error(e);}
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void selectConnections(){
+        if(detail==null)return;JSONObject bot=detail.optJSONObject("bot");
+        JSONArray all=state.optJSONArray("connectors"),current=bot.optJSONArray("connectors");
+        LinearLayout form=column();Map<String,CheckBox> choices=new LinkedHashMap<>();
+        if(all!=null)for(int i=0;i<all.length();i++){
+            JSONObject connection=all.optJSONObject(i);CheckBox check=new CheckBox(this);check.setText(connection.optString("name"));check.setTextColor(AgentStyle.TEXT);check.setChecked(current!=null&&current.toString().contains(connection.optString("id")));form.addView(check);choices.put(connection.optString("id"),check);
+        }
+        button(form,"Manage MCP connections",this::connections,false);
+        new AlertDialog.Builder(this).setTitle("Tools for "+bot.optString("name")).setView(form).setPositiveButton("Save",(d,n)->{
+            JSONArray ids=new JSONArray();for(Map.Entry<String,CheckBox> entry:choices.entrySet())if(entry.getValue().isChecked())ids.put(entry.getKey());
+            request("PUT","/bots/"+bot.optString("id"),json("connectors",ids),v->refresh(false));
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private boolean accessibility(){return com.artemis.helper.ArtemisAccessibilityService.getInstance()!=null;}
+    private void permissionRow(LinearLayout content,String title,String status,Runnable action,int icon){
+        LinearLayout item=row();item.setPadding(dp(8),dp(18),dp(8),dp(18));
+        if(icon!=0){ImageView glyph=new ImageView(this);glyph.setImageResource(icon);glyph.setColorFilter(AgentStyle.MUTED);glyph.setPadding(dp(3),dp(3),dp(3),dp(3));item.addView(glyph,new LinearLayout.LayoutParams(dp(32),dp(32)));}
+        LinearLayout labels=column();labels.addView(text(title,16));
+        TextView state=muted(status,12);
+        if(status.startsWith("Allowed")||status.equals("Unrestricted"))state.setTextColor(AgentStyle.GREEN);
+        else if(status.startsWith("Not ")||status.contains("Restricted"))state.setTextColor(AgentStyle.RED);
+        labels.addView(state);
+        item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));if(action!=null){item.addView(muted(">",20));item.setOnClickListener(v->action.run());}content.addView(item);View line=new View(this);line.setBackgroundColor(AgentStyle.BORDER);content.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+    }
+    void permissionSettings(LinearLayout content){
+        content.addView(muted("Android permissions apply to all bots. Phone actions need an unlocked screen. Shell and priority alerts are enabled by default in new bots.",13));
+        boolean notifications=getSystemService(NotificationManager.class).areNotificationsEnabled();
+        permissionRow(content,"Notifications & replies",notifications?"Allowed":"Not allowed",()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);else startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));},R.drawable.lucide_bell);
+        if(Build.VERSION.SDK_INT>=34)permissionRow(content,"Full-screen priority alerts",getSystemService(NotificationManager.class).canUseFullScreenIntent()?"Allowed":"Not allowed",()->startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:"+getPackageName()))),R.drawable.lucide_picture_in_picture);
+        permissionRow(content,"Phone accessibility",accessibility()?"Allowed":"Not allowed",()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),R.drawable.lucide_accessibility);
+        permissionRow(content,"Floating island",Settings.canDrawOverlays(this)?"Allowed":"Not allowed",()->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))),R.drawable.lucide_layers);
+        boolean unrestricted=getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());permissionRow(content,"Background battery access",unrestricted?"Unrestricted":"Restricted by Android",()->startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)),R.drawable.lucide_battery);
+        permissionRow(content,"Approximate location",BotLocationService.enabled(this)&&BotLocationService.permitted(this)?"Allowed - shared for nearby requests":"Not enabled",()->{if(BotLocationService.enabled(this)){BotLocationService.disable(this);showSettingsPage("Permissions");}else if(BotLocationService.permitted(this)){BotLocationService.enable(this);showSettingsPage("Permissions");}else requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION},61);},R.drawable.lucide_map_pin);
+        content.addView(muted("Location is optional. When enabled, a bot can share your approximate position with your selected model for local questions. No background location permission is requested.",12));
+        permissionRow(content,"Android voice data","Manage installed offline voices",()->{try{startActivity(new Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA));}catch(ActivityNotFoundException e){Toast.makeText(this,"Install an offline voice in Android text-to-speech settings",Toast.LENGTH_LONG).show();}},R.drawable.lucide_volume_2);
+        content.addView(muted("Bots continue outside the app. Android can stop tasks after force-stop, shutdown or battery restrictions.",12));
+        if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))button(content,"Continue to Home",this::completeSetup,true);
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==61&&BotLocationService.permitted(this))BotLocationService.enable(this);if(screen.equals("Permissions"))showScreen("Permissions");}
+    @Override public void onBackPressed(){if(settingsChild()){showScreen("Settings");return;}if(!screen.equals("Chat")){showScreen("Chat");return;}if(!selected.isEmpty())open("");else super.onBackPressed();}
+    private void connections(){
+        marketplaceRequest("GET","/connectors",null,value->{
+            AgentSheet sheet=new AgentSheet(this,"Custom MCP connections");JSONArray list=(JSONArray)value;int count=0;
+            for(int i=0;i<list.length();i++){
+                JSONObject connection=list.optJSONObject(i);if(!connection.optString("marketplaceId").isEmpty())continue;count++;
+                LinearLayout item=row();item.setPadding(dp(4),dp(14),dp(4),dp(14));LinearLayout labels=column();TextView name=text(connection.optString("name"),16);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);labels.addView(name);labels.addView(muted(connection.optString("transport").equals("http")?connection.optString("url"):"Local command: "+connection.optString("command"),12));item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));item.addView(muted(">",18));sheet.content.addView(item);item.setOnClickListener(v->{sheet.dialog.dismiss();connectionActions(connection);});View line=new View(this);line.setBackgroundColor(AgentStyle.BORDER);sheet.content.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+            }
+            if(count==0)sheet.content.addView(muted("No custom connections yet. Add an HTTP endpoint or a local MCP command.",14));
+            sheet.action("Add connection",()->{sheet.dialog.dismiss();connectionForm(null);},true);sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
+        },error->AgentSheet.message(this,"Couldn't load connections",error));
+    }
+    private void connectionActions(JSONObject connection){
+        AgentSheet sheet=new AgentSheet(this,connection.optString("name"));sheet.content.addView(muted(connection.optString("transport").equals("http")?connection.optString("url"):connection.optString("command"),13));String id=connection.optString("id");
+        if(connection.optBoolean("oauth"))sheet.action("Sign in",()->{sheet.dialog.dismiss();marketplaceRequest("POST","/connectors/"+id+"/oauth/start",json(),value->{JSONObject auth=(JSONObject)value;String url=auth.optString("authorizationUrl");if(!url.isEmpty())openUrl(url);else AgentSheet.message(this,"Sign-in",auth.optString("status").equals("authorized")?"Already signed in. Check the connection to load its tools.":"No sign-in URL was returned.");},error->AgentSheet.message(this,"Couldn't sign in",error));},true);
+        sheet.action("Check connection",()->{sheet.dialog.dismiss();marketplaceRequest("POST","/connectors/"+id+"/test",json(),value->{JSONArray tools=((JSONObject)value).optJSONArray("tools");AgentSheet.message(this,"Connection ready",(tools==null?0:tools.length())+" tools available");},error->AgentSheet.message(this,"Connection failed",error));},false);
+        sheet.action("Edit",()->{sheet.dialog.dismiss();connectionForm(connection);},false);
+        sheet.action("Remove connection",()->{sheet.dialog.dismiss();AgentSheet confirm=new AgentSheet(this,"Remove connection?");confirm.content.addView(muted("Bots using "+connection.optString("name")+" will lose access to its tools.",13));confirm.action("Remove",()->marketplaceRequest("DELETE","/connectors/"+id,null,result->{confirm.dialog.dismiss();refresh(false);connections();},error->AgentSheet.message(this,"Couldn't remove connection",error)),true);confirm.action("Cancel",confirm.dialog::dismiss,false);confirm.show();},false);sheet.show();
+    }
+    private void connectionForm(JSONObject previous){
+        AgentSheet sheet=new AgentSheet(this,previous==null?"Add MCP connection":"Edit MCP connection");LinearLayout form=sheet.content;
+        EditText name=field(form,"Name",previous==null?"":previous.optString("name"),false);
+        final boolean[] http={previous==null||previous.optString("transport").equals("http")};LinearLayout modes=AgentStyle.segment(this);Button endpoint=button(modes,"HTTP endpoint",()->{},false),local=button(modes,"Local command",()->{},false);for(Button choice:new Button[]{endpoint,local})choice.setLayoutParams(new LinearLayout.LayoutParams(0,dp(44),1));form.addView(modes,new LinearLayout.LayoutParams(-1,dp(52)));
+        LinearLayout web=column(),stdio=column();form.addView(web);form.addView(stdio);
+        EditText url=field(web,"Endpoint URL",previous==null?"":previous.optString("url"),false),token=field(web,previous!=null&&previous.optBoolean("hasToken")?"Bearer token - saved; leave blank to keep":"Bearer token (optional)","",true);
+        CheckBox oauth=new CheckBox(this);oauth.setText("Use browser sign-in (MCP OAuth)");oauth.setTypeface(AgentStyle.font(this));oauth.setLetterSpacing(-.06f);oauth.setTextColor(AgentStyle.TEXT);oauth.setChecked(previous!=null&&previous.optBoolean("oauth"));web.addView(oauth);
+        EditText command=field(stdio,"Executable",previous==null?"npx":previous.optString("command"),false),args=field(stdio,"Arguments (JSON array)",previous==null||previous.optJSONArray("args")==null?"[]":previous.optJSONArray("args").toString(),false);
+        Runnable renderMode=()->{AgentStyle.selected(endpoint,http[0]);AgentStyle.selected(local,!http[0]);web.setVisibility(http[0]?View.VISIBLE:View.GONE);stdio.setVisibility(http[0]?View.GONE:View.VISIBLE);};endpoint.setOnClickListener(v->{http[0]=true;renderMode.run();});local.setOnClickListener(v->{http[0]=false;renderMode.run();});renderMode.run();
+        TextView status=muted("",12);status.setVisibility(View.GONE);form.addView(status);Button save=sheet.action("Save connection",()->{},true);
+        save.setOnClickListener(v->{try{JSONObject data=json("name",name.getText().toString().trim(),"transport",http[0]?"http":"stdio","url",http[0]?url.getText().toString().trim():"","token",http[0]?token.getText().toString():"","command",http[0]?"":command.getText().toString().trim(),"args",http[0]?new JSONArray():new JSONArray(args.getText().toString()),"oauth",http[0]&&oauth.isChecked(),"enabled",previous==null||previous.optBoolean("enabled",true));if(previous!=null)data.put("id",previous.optString("id"));save.setEnabled(false);status.setVisibility(View.GONE);marketplaceRequest("POST","/connectors",data,result->{sheet.dialog.dismiss();refresh(false);connections();},error->{save.setEnabled(true);status.setText(error);status.setVisibility(View.VISIBLE);});}catch(Exception error){status.setText("Check the arguments JSON: "+error.getMessage());status.setVisibility(View.VISIBLE);}});sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+    }
+}

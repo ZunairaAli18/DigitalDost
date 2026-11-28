@@ -1,0 +1,168 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
+import { MobileTasks } from "../src/mobile-tasks.js";
+import http from "node:http";
+import { Workspace } from "../src/workspace.js";
+import { Sessions } from "../src/sessions.js";
+import { Processes } from "../src/processes.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { Type } from "typebox";
+import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, installCommand, providerCatalog, providerText, registerProviderRoutes } from "../src/providers.js";
+import { Store, defaults, validateSettings } from "../src/storage.js";
+import { FALLBACK_MODELS } from "../src/provider-models.js";
+
+test("subscription provider uses a real process and MCP bridge without importing credentials",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pocko-provider-test-"));const runtime=new SubscriptionProviders(()=>({command:process.execPath,args:[fileURLToPath(new URL('./fixtures/provider-cli.mjs',import.meta.url))]}));
+ const app=express();app.use(express.json());let receipt="",run="",secret="";
+ app.post('/api/provider-tools/:run/:operation',async(req,res)=>{try{assert.equal(req.headers.authorization,'Bearer owner-token');run=req.params.run;secret=String(req.headers['x-provider-bridge-token']);res.json(await runtime.bridge(run,secret,req.params.operation,req.body));}catch(error:any){res.status(400).json({error:error.message});}});
+ const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.on('listening',r));runtime.configure('http://127.0.0.1:'+(server.address() as any).port,'owner-token');
+ try{const output=await runtime.run('codex',{cwd:root,prompt:'Save a note',tools:[{name:'write_note',label:'Write note',description:'Test tool',parameters:Type.Object({text:Type.String()}),execute:async(_id,p:any)=>{receipt=p.text;return {content:[{type:'text',text:'Saved'}],details:{}};}}],signal:new AbortController().signal});assert.equal(output,'The subscription CLI used the PockoBots tool');assert.match(receipt,/real provider MCP bridge/);await assert.rejects(runtime.bridge(run,secret,'list',{}),/expired/);assert.equal(providerText({type:'item.completed',item:{type:'reasoning',text:'secret'}}),undefined);}
+ finally{await new Promise<void>(r=>server.close(()=>r()));await rm(root,{recursive:true,force:true});}
+});
+
+test("subscription process cancellation stops the child and reports cancellation",async()=>{
+ const abort=new AbortController();const running=executeProvider(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:tmpdir(),env:process.env,signal:abort.signal});setTimeout(()=>abort.abort(),100);await assert.rejects(running,/cancelled/);
+});
+
+test("provider settings keep BYOK and distinguish unsupported subscriptions",()=>{
+ assert.equal(validateSettings({},defaults).executionProvider,'byok');const selected=validateSettings({executionProvider:'codex',providerModel:'default'},defaults);assert.equal(selected.executionProvider,'codex');assert.equal(selected.apiKey,'');assert.throws(()=>validateSettings({executionProvider:'made-up'},defaults),/Invalid execution/);assert.equal(providerCatalog.find(p=>p.id==='freebuff'),undefined);assert.equal(providerCatalog.find(p=>p.id==='antigravity'),undefined);assert.equal(providerCatalog.find(p=>p.id==='commandcode'),undefined);
+});
+
+
+test("Gemini text deltas assemble and provider-reported failures stay failures",async()=>{
+ const script='console.log(JSON.stringify({type:"message",role:"assistant",content:"Hello",delta:true}));console.log(JSON.stringify({type:"message",role:"assistant",content:" world",delta:true}));';
+ assert.equal(await executeProvider(process.execPath,['-e',script],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),"Hello world");
+ await assert.rejects(executeProvider(process.execPath,['-e','console.log(JSON.stringify({type:"result",is_error:true,result:"Account unavailable"}))'],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),/successful text/);
+});
+
+
+test("subscription sessions run without BYOK, require shell consent and persist the same chat",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pocko-subscription-session-"));const store=new Store(join(root,"state"));await store.init();const workspace=new Workspace(join(root,"project"));await workspace.init();let received="";
+ const runtime={run:async(_id:string,options:any)=>{received=options.prompt;assert.ok(options.tools.some((t:any)=>t.name==="write_file"));return "Saved with subscription credentials owned by the vendor CLI";}} as unknown as SubscriptionProviders;
+ const settings=validateSettings({executionProvider:"codex"},defaults);const sessions=new Sessions(store,workspace,new Processes(()=>{}),()=>settings,()=>{},undefined,runtime);await sessions.init();const session=await sessions.create();
+ try{await assert.rejects(sessions.prompt(session.id,"Remember my project"),/shell access/);sessions.setTrust(session.id,true);await sessions.prompt(session.id,"Remember my project");for(let i=0;sessions.state(session.id).busy&&i<100;i++)await new Promise(r=>setTimeout(r,5));assert.equal(sessions.state(session.id).busy,false);assert.match(received,/Remember my project/);assert.equal(settings.apiKey,"");assert.equal(sessions.state(session.id).messages.length,2);await sessions.persist();const reopened=new Sessions(store,workspace,new Processes(()=>{}),()=>settings,()=>{});await reopened.init();assert.equal(reopened.state(session.id).messages.length,2);assert.equal((reopened.state(session.id).messages.at(-1) as any).stopReason,"stop");}
+ finally{sessions.stopAll();await rm(root,{recursive:true,force:true});}
+});
+
+
+test("subscription phone task observes and verifies through the same guarded MCP bridge without BYOK",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"pocko-subscription-phone-"));const store=new Store(root);await store.init();let observations=0;
+ const native=http.createServer((req,res)=>{assert.equal(req.headers["x-artemis-token"],"phone-token");res.setHeader("Content-Type","application/json");if(req.url?.startsWith("/ping"))res.end(JSON.stringify({success:true,authenticated:true,task_allowed:true}));else{observations++;res.end(JSON.stringify({success:true,width:1000,height:2000,package:"com.android.settings",elements:[{text:"Battery",enabled:true,bounds:"[0,0][100,100]"}],has_screenshot:false}));}});
+ await new Promise<void>(r=>native.listen(0,"127.0.0.1",r));const runtime=new SubscriptionProviders(()=>({command:process.execPath,args:[fileURLToPath(new URL("./fixtures/provider-cli.mjs",import.meta.url))]}));
+ const app=express();app.use(express.json());app.post("/api/provider-tools/:run/:operation",async(req,res)=>{try{assert.equal(req.headers.authorization,"Bearer owner-token");res.json(await runtime.bridge(req.params.run,String(req.headers["x-provider-bridge-token"]),req.params.operation,req.body));}catch(e:any){res.status(400).json({error:e.message});}});const server=app.listen(0,"127.0.0.1");await new Promise<void>(r=>server.on("listening",r));runtime.configure("http://127.0.0.1:"+(server.address() as any).port,"owner-token");
+ const mobile=new MobileTasks(store,()=>validateSettings({executionProvider:"codex"},defaults),"phone-token",()=>{},"http://127.0.0.1:"+(native.address() as any).port,runtime);await mobile.init();
+ try{const task=await mobile.create("Verify the Battery screen");await mobile.start(task.id);const deadline=Date.now()+15000;while(mobile.anyBusy()&&Date.now()<deadline)await new Promise(r=>setTimeout(r,25));assert.equal(mobile.anyBusy(),false);assert.equal(mobile.state(task.id).status,"completed");assert.equal(observations,1);assert.match(mobile.state(task.id).output,/subscription phone tools/);assert.equal(mobile.state(task.id).steps,2);}
+ finally{mobile.stopAll();await new Promise<void>(r=>server.close(()=>r()));await new Promise<void>(r=>native.close(()=>r()));await rm(root,{recursive:true,force:true});}
+});
+
+
+test("CLI installation deduplicates running installs and scopes progress to its provider",async()=>{
+ const jobs=new Map<string,any>();let starts=0;
+ const processes={jobs,start:(command:string)=>{starts++;const job={id:"install-"+starts,status:"running",exitCode:null,output:"Downloading packages",command};jobs.set(job.id,job);return job;}} as unknown as Processes;
+ const app=express();app.use(express.json());registerProviderRoutes(app,{port:8787,root:tmpdir(),processes,terminals:{} as any,token:"test"});
+ const server=app.listen(0,"127.0.0.1");await new Promise<void>(r=>server.on("listening",r));const base="http://127.0.0.1:"+(server.address() as any).port;
+ try{
+  const first=await (await fetch(base+"/api/providers/codex/install",{method:"POST"})).json() as any;
+  const second=await (await fetch(base+"/api/providers/codex/install",{method:"POST"})).json() as any;
+  assert.equal(first.id,second.id);assert.equal(starts,1);assert.match(first.command,/--no-fund --no-audit/);
+  assert.equal((await fetch(base+"/api/providers/claude/install/"+first.id)).status,404);
+  jobs.get(first.id).status="exited";jobs.get(first.id).exitCode=1;jobs.get(first.id).output="npm error: network unavailable";
+  const failure=await (await fetch(base+"/api/providers/codex/install/"+first.id)).json() as any;assert.equal(failure.exitCode,1);assert.match(failure.output,/network unavailable/);
+  await fetch(base+"/api/providers/codex/install",{method:"POST"});assert.equal(starts,2);
+ }finally{await new Promise<void>(r=>server.close(()=>r()));}
+});
+
+
+test("the catalog carries the vendor CLIs that can be installed and signed in",()=>{
+ for(const id of ["codex","claude","opencode","gemini","grok","cursor"]){const entry=providerCatalog.find(p=>p.id===id);assert.ok(entry,id+" is missing");assert.equal(entry.supported,true);}
+ assert.equal(providerCatalog.find(p=>p.id==="grok")?.command,"grok");
+ assert.equal(providerCatalog.find(p=>p.id==="cursor")?.command,"cursor-agent");
+ assert.equal(validateSettings({executionProvider:"grok"},defaults).executionProvider,"grok");
+ assert.equal(validateSettings({executionProvider:"cursor"},defaults).executionProvider,"cursor");
+});
+
+test("npm flags are only given to npm",()=>{
+ assert.match(installCommand({install:"npm install -g @openai/codex"}),/--no-fund --no-audit/);
+ // The CLI lands in the app's own storage, so it survives the runtime being unpacked again.
+ assert.match(installCommand({install:"npm install -g @openai/codex"}),/--prefix "\$HOME\/.local"/);
+ const cursor=providerCatalog.find(p=>p.id==="cursor")!;
+ assert.doesNotMatch(installCommand(cursor),/--no-fund/);
+ assert.match(installCommand(cursor),/cursor\.com\/install/);
+});
+
+test("the providers route carries a model list for every provider",async()=>{
+ const jobs=new Map<string,any>();
+ const processes={jobs,start:()=>({id:"job",status:"running",exitCode:null,output:""})} as unknown as Processes;
+ const app=express();app.use(express.json());registerProviderRoutes(app,{port:8787,root:tmpdir(),processes,terminals:{} as any,token:"test"});
+ const server=app.listen(0,"127.0.0.1");await new Promise<void>(r=>server.on("listening",r));
+ const base="http://127.0.0.1:"+(server.address() as any).port;
+ try{
+  const providers=await (await fetch(base+"/api/providers")).json() as any[];
+  const codex=providers.find(p=>p.id==="codex");
+  assert.ok(Array.isArray(codex.models)&&codex.models.length>0);
+  assert.equal(codex.modelSource,"fallback");
+  const models=await (await fetch(base+"/api/providers/claude/models")).json() as any;
+  assert.ok(Array.isArray(models.models)&&models.models.length>0);
+  assert.ok(models.models.some((m:any)=>m.name.includes("Claude")));
+ }finally{await new Promise<void>(r=>server.close(()=>r()));}
+});
+
+
+test("a CLI that is on the phone is reported as installed even when it answers slowly",async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-cli-"));
+ const script=join(dir,"codex");
+ await writeFile(script,"#!/bin/sh\nsleep 30\n");
+ await chmod(script,0o755);
+ const before=process.env.PATH;
+ process.env.PATH=dir+(process.platform==="win32"?";":":")+before;
+ try{
+  const providers=new SubscriptionProviders();
+  // The CLI is found without being started, so the reading does not wait for a slow start-up.
+  const status=await providers.status(true);
+  const codex=status.find(p=>p.id==="codex");
+  assert.equal(codex.installed,true);
+  assert.equal(codex.signInKnown,false);
+ }finally{process.env.PATH=before;await rm(dir,{recursive:true,force:true});}
+});
+
+// The version is asked of the CLI itself, and a Windows host cannot run a shell script as one.
+test("an installation that finishes lets the next reading find the CLI and its version",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-cli-"));
+ const script=join(dir,"codex");
+ await writeFile(script,"#!/bin/sh\necho 1.2.3\n");
+ await chmod(script,0o755);
+ // Windows runs the batch file; the shell script is what the shell finds.
+ await writeFile(join(dir,"codex.cmd"),"@echo off\r\necho 1.2.3\r\n");
+ const before=process.env.PATH;
+ process.env.PATH=dir+(process.platform==="win32"?";":":")+before;
+ try{
+  const providers=new SubscriptionProviders();
+  await providers.status(true);
+  let version="";
+  for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,250));const rows=await providers.status();version=rows.find(p=>p.id==="codex")?.version??"";if(version)break;}
+  assert.equal(version,"1.2.3");
+ }finally{process.env.PATH=before;await rm(dir,{recursive:true,force:true});}
+});
+
+
+test("an Agent Client Protocol agent's session update is read as what it said",()=>{
+ assert.equal(providerText({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Grok answered"}}),"Grok answered");
+ assert.equal(providerText({sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"thinking"}}),undefined);
+});
+
+test("a CLI that answers in plain text still answers",async()=>{
+ const script='console.log("Cursor answered in plain text");';
+ assert.equal(await executeProvider(process.execPath,['-e',script],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),"Cursor answered in plain text");
+});
+
+
+test("OpenCode runs its free models without an account",()=>{
+ assert.equal(FREE_TIER_PROVIDERS.has("opencode"),true);
+ for(const id of ["codex","claude","gemini","grok","cursor"])assert.equal(FREE_TIER_PROVIDERS.has(id),false,id+" needs an account");
+ assert.ok(FALLBACK_MODELS.opencode.length>8);
+ assert.ok(FALLBACK_MODELS.opencode.every(m=>m.id.startsWith("opencode/")));
+});
