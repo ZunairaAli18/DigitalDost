@@ -4,7 +4,10 @@ DigitalDost is an ultra-accessible Android companion forked and adapted from **P
 
 ## Key Capabilities
 - **One Single Companion (`Dost`):** Opens directly into a clean unified **Dost** chat with an `"Ask Dost Anything"` composer, an attach/take image `+` sheet, and a top-left **Floating Dost Pill** launcher (`↑ Click to enable your always-on assistant`).
-- **Offline-First System-Wide Control:** `DostOfflineController` works without internet or LLM calls to open apps, read screens, scroll, navigate Back/Home, open the dialer, and perform safe taps via voice or text. Safe actions execute directly, while sensitive actions (payments, sending, deleting, calling, confirming) always require explicit user approval.
+- **System-Wide Offline Dost (Zunaira's `fb6d47c` integration):**
+  - Custom **amber speech-bubble mascot** (`MascotDrawable`) with breathing/working animations across the app and overlay.
+  - **Offline English & Roman Urdu command parser** (`DostCommands`) and **on-device controller** (`DostOfflineController`) that opens apps, reads screens aloud, scrolls, navigates Back/Home/Recents/Notifications, searches, opens the dialer by contact name (`READ_CONTACTS`), and taps safe buttons in any app—plus offline voice input (`RECORD_AUDIO`) and Android Accessibility button toggle (`flagRequestAccessibilityButton`).
+  - Safe actions execute directly without extra prompts; sensitive actions (payments, sending, buying, deleting, calling, confirming) always require explicit user approval and never auto-confirm.
 - **Floating Dost Pill (`MobileOverlayService`):**
   - Rests collapsed at **right-middle** when idle, moves to **bottom-center** while working, and expands at **bottom-center** with keyboard-aware repositioning.
   - Displays scrollable **Markdown-formatted** chat bubbles synced with the main app, live **thinking & elapsed time** indicators, **tool-usage** chips, **Enable Artemis / Open Permissions** prompts when permissions are missing, and **Repeat / Back / Cancel / Stop** safety controls that cancel active jobs.
