@@ -23,7 +23,7 @@ final class BotWorkspace {
     private TextView text(String s,int n){return app.text(s,n);}
     private Button button(LinearLayout p,String s,Runnable click){return app.button(p,s,click,false);}
     private LinearLayout scrolling(){ScrollView scroll=new ScrollView(app);scroll.setClipToPadding(false);if(scope().equals("root"))scroll.setPadding(0,0,0,dp(96));LinearLayout content=column();content.setPadding(dp(4),dp(12),dp(4),dp(16));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,-1));return content;}
-    void show(LinearLayout parent,String tab,String id){stop();body=parent;body.removeAllViews();if(!project.equals(id)){directory=".";}project=id;screen=tab;if(tab.equals("Browser"))browser();else if(tab.equals("Terminal"))terminal();else if(tab.equals("Files"))files();else if(tab.equals("Settings"))settingsHome();else if(tab.equals("BYOK"))settings();else if(tab.equals("Subscriptions"))subscriptions();else if(tab.equals("Connections"))connectionsPage();else if(tab.equals("Permissions"))app.permissionSettings(scrolling());else if(tab.equals("Servers"))servers();else if(tab.equals("Webhooks"))webhooksPage();else if(tab.equals("Connect"))connectPage();}
+    void show(LinearLayout parent,String tab,String id){stop();body=parent;body.removeAllViews();if(!project.equals(id)){directory=".";}project=id;screen=tab;if(tab.equals("Settings"))settingsHome();else if(tab.equals("Accessibility"))accessibilitySettings();else if(tab.equals("BYOK"))settings();else if(tab.equals("Subscriptions"))subscriptions();else if(tab.equals("Permissions"))app.permissionSettings(scrolling());}
     private void browser(){
         body.removeAllViews();
         String botId = project.isEmpty() ? app.getSelectedBotId() : project;
@@ -86,7 +86,7 @@ final class BotWorkspace {
     private void editFile(String path,String source){editFile(path,source,false);}
     private void editFile(String path,String source,boolean fresh){String id=filesProject();ProjectEditor.open(app,id,path,source,fresh,()->{if(screen.equals("Files"))show(body,"Files",project);});}
     private void settings(){
-        final int epoch=generation;LinearLayout content=scrolling();JSONObject saved=app.currentState().optJSONObject("settings");if(saved==null)return;content.addView(app.muted("One model connection for all your bots.",12));
+        final int epoch=generation;LinearLayout content=scrolling();JSONObject saved=app.currentState().optJSONObject("settings");if(saved==null)return;content.addView(app.muted("Connect your own LLM API key for DigitalDost.",13));
         final int[] protocol={saved.optString("api").equals("anthropic-messages")?2:saved.optString("api").equals("openai-completions")?1:0};
         LinearLayout protocols=AgentStyle.segment(app);Button openai=button(protocols,"OpenAI Compatible",()->{}),anthropic=button(protocols,"Anthropic Compatible",()->{});
         for(Button choice:new Button[]{openai,anthropic}){choice.setTextSize(11);choice.setLayoutParams(new LinearLayout.LayoutParams(0,dp(42),1));}
@@ -104,17 +104,38 @@ final class BotWorkspace {
         content.addView(app.muted("Files and tools run on your phone. Model requests go to your selected provider.",12));
     }
     private void settingsRow(LinearLayout parent,String title,String subtitle,Runnable action,int icon){
-        LinearLayout item=row();item.setPadding(dp(8),dp(18),dp(8),dp(18));
+        LinearLayout item=row();item.setPadding(dp(8),dp(18),dp(8),dp(18));item.setMinimumHeight(dp(56));item.setFocusable(true);item.setContentDescription(title+(subtitle.isEmpty()?"":". "+subtitle));
         if(icon!=0){ImageView glyph=new ImageView(app);glyph.setImageResource(icon);glyph.setColorFilter(AgentStyle.MUTED);glyph.setPadding(dp(3),dp(3),dp(3),dp(3));item.addView(glyph,new LinearLayout.LayoutParams(dp(32),dp(32)));}
         LinearLayout labels=column();TextView heading=text(title,17);heading.setTypeface(AgentStyle.font(app),Typeface.BOLD);labels.addView(heading);if(!subtitle.isEmpty())labels.addView(app.muted(subtitle,12));item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));item.addView(app.muted(">",20));item.setOnClickListener(v->action.run());parent.addView(item);View divider=new View(app);divider.setBackgroundColor(AgentStyle.BORDER);parent.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
     }
     private void settingsHome(){
         LinearLayout content=scrolling();
-        settingsRow(content,"Bring your own subscription","Install and sign in to a vendor CLI",()->app.showSettingsPage("Subscriptions"),R.drawable.lucide_store);
-        settingsRow(content,"Bring your own key","Choose your model connection",()->app.showSettingsPage("BYOK"),R.drawable.lucide_key_round);
-        settingsRow(content,"Connect a device","Pair a phone, a computer or a browser",()->app.showSettingsPage("Connect"),R.drawable.lucide_link);
-        settingsRow(content,"Permissions & background","Review access and Android permissions",()->app.showSettingsPage("Permissions"),R.drawable.lucide_shield_check);
-        if(!app.getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))app.button(content,"Continue to Home",app::completeSetup,true);
+        settingsRow(content,"Accessibility & Companion","Read aloud, larger text, one step at a time, and developer trace",()->app.showSettingsPage("Accessibility"),R.drawable.lucide_accessibility);
+        settingsRow(content,"Bring your own key","Configure your LLM provider, base URL, and API key (BYOK)",()->app.showSettingsPage("BYOK"),R.drawable.lucide_key_round);
+        settingsRow(content,"Bring your own subscription","Install and sign in to a vendor CLI (BYOS)",()->app.showSettingsPage("Subscriptions"),R.drawable.lucide_store);
+        settingsRow(content,"Permissions & background","Floating pill overlay, ARTEMIS accessibility, and voice data",()->app.showSettingsPage("Permissions"),R.drawable.lucide_shield_check);
+        if(!app.getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))app.button(content,"Continue to Dost",app::completeSetup,true);
+    }
+    private void accessibilitySettings(){
+        LinearLayout content=scrolling();
+        content.addView(app.muted("These preferences apply immediately in both the main app and the floating Dost pill without losing your current step.",13));
+        android.content.SharedPreferences prefs=app.getSharedPreferences("dost-prefs",0);
+        addPrefSwitch(content,"Read aloud","Speak guidance, errors, and review summaries using Android speech",prefs.getBoolean("readAloud",false),on->app.updateAccessibilityPref("readAloud",on));
+        addPrefSwitch(content,"Larger text","Scale text across DigitalDost with clean vertical reflow",prefs.getBoolean("largerText",false),on->app.updateAccessibilityPref("largerText",on));
+        addPrefSwitch(content,"One step at a time","Hide secondary chat history and show only the current step and primary controls",prefs.getBoolean("oneStepAtATime",false),on->app.updateAccessibilityPref("oneStepAtATime",on));
+        View divider=new View(app);divider.setBackgroundColor(AgentStyle.BORDER);LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,dp(1));dlp.setMargins(0,dp(10),0,dp(10));content.addView(divider,dlp);
+        addPrefSwitch(content,"Developer trace","Show the optional 5-agent decision, approval, and verification log",prefs.getBoolean("developerTrace",false),on->app.updateAccessibilityPref("developerTrace",on));
+    }
+    private void addPrefSwitch(LinearLayout parent,String title,String subtitle,boolean checked,java.util.function.Consumer<Boolean> onChanged){
+        LinearLayout item=row();item.setPadding(dp(8),dp(14),dp(8),dp(14));item.setMinimumHeight(dp(56));
+        LinearLayout labels=column();TextView heading=text(title,16);heading.setTypeface(AgentStyle.font(app),Typeface.BOLD);labels.addView(heading);labels.addView(app.muted(subtitle,12));
+        item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        Switch toggle=new Switch(app);toggle.setChecked(checked);toggle.setContentDescription(title);toggle.setMinWidth(dp(52));toggle.setMinHeight(dp(48));
+        toggle.setOnCheckedChangeListener((v,on)->onChanged.accept(on));
+        item.addView(toggle);
+        item.setOnClickListener(v->toggle.setChecked(!toggle.isChecked()));
+        parent.addView(item);
+        View line=new View(app);line.setBackgroundColor(AgentStyle.BORDER);parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
     }
     private void connectionsPage(){LinearLayout content=scrolling();settingsRow(content,"Custom MCP connections","Manage advanced connections",app::showAdvancedConnections,R.drawable.lucide_link);settingsRow(content,"Servers & sharing","Local servers and Dev Tunnels",()->app.showSettingsPage("Servers"),R.drawable.lucide_square_terminal);settingsRow(content,"External webhooks","Trigger bots and calls from external apps",()->app.showSettingsPage("Webhooks"),R.drawable.lucide_external_link);}
 
@@ -217,7 +238,7 @@ final class BotWorkspace {
         controller.load();
     }
     void login(JSONObject terminal,int epoch){
-        String id=terminal.optString("id");app.getSharedPreferences("bot-tools",0).edit().putString("shell-root",id).apply();AgentSheet sheet=new AgentSheet(app,"Sign in to your subscription");TextView output=text("Starting vendor sign-in...",13);output.setTextIsSelectable(true);sheet.content.addView(output);sheet.action("Open sign-in terminal",()->{sheet.dialog.dismiss();app.openMainTerminal();},true);sheet.action("Refresh account status",()->{sheet.dialog.dismiss();show(body,"Subscriptions",project);},false);sheet.show();pollLogin(id,output,sheet,epoch,new java.util.HashSet<>());
+        String id=terminal.optString("id");app.getSharedPreferences("bot-tools",0).edit().putString("shell-root",id).apply();AgentSheet sheet=new AgentSheet(app,"Sign in to your subscription");TextView output=text("Starting vendor sign-in...",13);output.setTextIsSelectable(true);sheet.content.addView(output);sheet.action("Refresh account status",()->{sheet.dialog.dismiss();show(body,"Subscriptions",project);},true);sheet.show();pollLogin(id,output,sheet,epoch,new java.util.HashSet<>());
     }
     private void pollLogin(String id,TextView output,AgentSheet sheet,int epoch,java.util.Set<String> opened){
         if(epoch!=generation||!sheet.dialog.isShowing())return;app.marketplaceRequest("GET","/terminals/"+id,null,value->{if(epoch!=generation||!sheet.dialog.isShowing())return;JSONObject terminal=(JSONObject)value;String clean=new String(android.util.Base64.decode(terminal.optString("output"),android.util.Base64.DEFAULT),java.nio.charset.StandardCharsets.UTF_8).replaceAll("\\x1B\\[[0-?]*[ -/]*[@-~]","");output.setText(clean.substring(Math.max(0,clean.length()-5000)));java.util.regex.Matcher urls=java.util.regex.Pattern.compile("https://[a-zA-Z0-9./?&=_~%+:#-]+").matcher(clean);while(urls.find()){String url=urls.group();try{String host=Uri.parse(url).getHost();if(host!=null&&(host.equals("auth.openai.com")||host.equals("chatgpt.com")||host.equals("claude.ai")||host.equals("console.anthropic.com")||host.equals("accounts.google.com")||host.equals("opencode.ai"))&&opened.add(url)){app.openUrl(url);break;}}catch(Exception ignored){}}main.postDelayed(()->pollLogin(id,output,sheet,epoch,opened),1500);},error->{if(epoch==generation&&sheet.dialog.isShowing()){output.setText(error);main.postDelayed(()->pollLogin(id,output,sheet,epoch,opened),2500);}});
