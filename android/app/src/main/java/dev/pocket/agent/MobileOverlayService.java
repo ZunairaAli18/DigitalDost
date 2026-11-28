@@ -41,6 +41,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private DostHighlightOverlay highlightOverlay;
     private DostOfflineController offline;
     private SpeechRecognizer recognizer;
+    private ChatMarkdown markdown;
 
     private AgentApi api;
     private JSONObject task = new JSONObject();
@@ -75,6 +76,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         offline = DostOfflineController.get(this);
         offline.attachHighlight(highlightOverlay);
         offline.addListener(this);
+        markdown = new ChatMarkdown(this);
 
         notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel("mobile-tasks", "DigitalDost Floating Pill", NotificationManager.IMPORTANCE_LOW));
@@ -1121,7 +1123,12 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         }
 
         TextView bubble = new TextView(this);
-        bubble.setText(message);
+        if (!isUser && markdown != null) {
+            markdown.set(bubble, message);
+            bubble.setLinkTextColor(0xffffcc79);
+        } else {
+            bubble.setText(message);
+        }
         bubble.setTextSize(AgentStyle.scaled(13));
         bubble.setTypeface(AgentStyle.font(this));
         bubble.setTextColor(0xffffffff);
