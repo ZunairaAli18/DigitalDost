@@ -161,9 +161,8 @@ object CompoundMessaging {
 
         // Message text
         val messageText = TextView(ctx).apply {
-                letterSpacing = -0.06f
-                typeface = AgentStyle.font(ctx)
-            textSize = 14f
+            letterSpacing = -0.04f
+            textSize = AgentStyle.scaled(15f)
             typeface = AgentStyle.font(ctx)
             if (isUser) {
                 setTextColor(0xFFFFFFFF.toInt())
@@ -333,35 +332,29 @@ object CompoundMessaging {
     }
 
     /**
-     * Displays the Cupertino '+' attachment modal sheet matching 6xingyv/compound.
+     * Displays the accessible companion quick-action menu without MCP/developer clutter.
      */
     @JvmStatic
     fun showAttachmentSheet(
         activity: BotsActivity,
         onQuickPrompt: PromptCallback,
-        onMcpConnect: ActionCallback,
         onClearChat: ActionCallback
     ) {
         val ctx = activity
-        val isDark = AgentStyle.dark
 
         val options = arrayOf(
-            "⚡ Quick Prompts (Code & Review)",
-            "🔌 Connect MCP Tools",
-            "📋 Copy Current Conversation",
-            "🗑️ Clear Messages"
+            "Helpful Example Requests",
+            "Copy Conversation",
+            "Clear Conversation"
         )
 
         AlertDialog.Builder(ctx)
-            .setTitle("Conversation Actions")
+            .setTitle("Dost Actions")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showQuickPromptDialog(activity, onQuickPrompt)
-                    1 -> onMcpConnect.run()
-                    2 -> {
-                        activity.copyConversation()
-                    }
-                    3 -> onClearChat.run()
+                    1 -> activity.copyConversation()
+                    2 -> onClearChat.run()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -370,13 +363,13 @@ object CompoundMessaging {
 
     private fun showQuickPromptDialog(activity: BotsActivity, onSelect: PromptCallback) {
         val prompts = arrayOf(
-            "Summarize project status and recent changes",
-            "Review files for bugs, security and optimizations",
-            "Create unit tests for latest features",
-            "Explain step-by-step how the architecture works"
+            "Mujhe next week subah ki appointment chahiye.",
+            "I need a morning appointment next week.",
+            "Guide me step by step on what is on my screen right now.",
+            "Read the errors or options visible on my screen."
         )
         AlertDialog.Builder(activity)
-            .setTitle("Quick Prompts")
+            .setTitle("Example Requests")
             .setItems(prompts) { _, which ->
                 onSelect.onSelect(prompts[which])
             }
