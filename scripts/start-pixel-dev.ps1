@@ -30,9 +30,14 @@ function Wait-Pixel([bool]$Booted) {
 function Start-Pixel([string]$Stage, [string]$Kernel = '') {
     $pixelArguments = @('-avd', $Avd, '-port', $pixelPort, '-no-snapshot-load', '-no-snapshot-save', '-grpc-use-token')
     if ($Kernel) { $pixelArguments += @('-qemu', '-append', ('"' + $Kernel + '"')) }
-    Start-Process -FilePath $pixelEmulator -WindowStyle $(if ($Visible) { 'Normal' } else { 'Hidden' }) -ArgumentList $pixelArguments `
-        -RedirectStandardOutput "$env:TEMP/pocket-$Avd-$Stage.out.log" `
-        -RedirectStandardError "$env:TEMP/pocket-$Avd-$Stage.err.log"
+    if ($Visible) {
+        # Launch via ShellExecute (no stdout/stderr redirection) so Windows creates a visible GUI window on the user's desktop.
+        Start-Process -FilePath $pixelEmulator -WindowStyle Normal -ArgumentList $pixelArguments
+    } else {
+        Start-Process -FilePath $pixelEmulator -WindowStyle Hidden -ArgumentList $pixelArguments `
+            -RedirectStandardOutput "$env:TEMP/pocket-$Avd-$Stage.out.log" `
+            -RedirectStandardError "$env:TEMP/pocket-$Avd-$Stage.err.log"
+    }
 }
 
 if (!(Test-PixelConnected)) {
