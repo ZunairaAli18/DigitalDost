@@ -110,6 +110,21 @@ public class ArtemisAccessibilityService extends AccessibilityService {
             Log.w(TAG, "Failed to dynamically configure AccessibilityServiceInfo", t);
         }
 
+        // 2b. System accessibility button toggles DigitalDost Floating Mascot (from fb6d47c)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                getAccessibilityButtonController().registerAccessibilityButtonCallback(
+                        new android.accessibilityservice.AccessibilityButtonController.AccessibilityButtonCallback() {
+                            @Override public void onClicked(android.accessibilityservice.AccessibilityButtonController controller) {
+                                try {
+                                    Intent toggle = new Intent(ArtemisAccessibilityService.this, dev.pocket.agent.MobileOverlayService.class).setAction("toggle");
+                                    startForegroundService(toggle);
+                                } catch (Throwable ignored) {}
+                            }
+                        });
+            } catch (Throwable ignored) {}
+        }
+
         // 3. Start local loopback command server
         if (server != null) {
             server.shutdown();
