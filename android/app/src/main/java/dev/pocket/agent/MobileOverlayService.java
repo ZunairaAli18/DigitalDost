@@ -431,7 +431,39 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         offline.stop();
         if (highlightOverlay != null) highlightOverlay.clear();
         if (mobileLive()) control("stop");
+        cancelActiveBotJobs();
         if (api != null) dostPost("/dost/stop", new JSONObject(), false);
+    }
+
+    private void cancelActiveBotJobs() {
+        pendingUserEcho = "";
+        if (api == null) return;
+        final String targetOwner = ownerId;
+        final JSONArray jobs = botState.optJSONArray("jobs");
+        requests.execute(() -> {
+            try {
+                String botId = targetOwner;
+                if (botId == null || botId.isEmpty() || "dost-offline".equals(botId)) {
+                    JSONArray bots = api.get("/state").optJSONArray("bots");
+                    if (bots != null && bots.length() > 0) botId = bots.optJSONObject(0).optString("id");
+                }
+                if (botId != null && !botId.isEmpty() && !"dost-offline".equals(botId) && jobs != null) {
+                    for (int i = 0; i < jobs.length(); i++) {
+                        JSONObject job = jobs.optJSONObject(i);
+                        if (job == null) continue;
+                        String st = job.optString("status");
+                        if ("running".equals(st) || "arming".equals(st) || "waiting".equals(st) || "paused".equals(st)) {
+                            String jobId = job.optString("id");
+                            if (!jobId.isEmpty()) {
+                                try { api.request("POST", "/bots/" + botId + "/jobs/" + jobId + "/cancel", new JSONObject()); }
+                                catch (Exception ignored) {}
+                            }
+                        }
+                    }
+                }
+                pollSoon();
+            } catch (Exception ignored) {}
+        });
     }
 
     private void setAssistMode(String mode) {
@@ -778,7 +810,10 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         pillButton(row2, "Cancel", () -> {
             if (highlightOverlay != null) highlightOverlay.clear();
             MobileAccess.authorize(false);
-            offline.cancelPlan();
+            if (offline.isRunning()) offline.stop();
+            else offline.cancelPlan();
+            if (mobileLive()) control("stop");
+            cancelActiveBotJobs();
             if (api != null) dostPost("/dost/cancel", new JSONObject(), false);
         }, false, 0xff3f3f46);
         pillButton(row2, "Stop", this::dostStop, true, 0xffdc2626);
