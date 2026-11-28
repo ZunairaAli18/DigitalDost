@@ -218,6 +218,13 @@ export class Bots {
     if(active&&!active.phoneTaskId&&!active.mobileTaskId&&await this.sessions.steer(bot.sessionId,text.trim())){this.message(id,"user",text.trim(),active.id);await this.changed();return {...active,delivery:"steered"};}
     return {...await this.enqueue(id,text),delivery:"queued"};
   }
+  async recordMessage(id:string,role:"user"|"assistant"|"system",text:unknown){
+    this.get(id);
+    if(typeof text!=="string"||!text.trim()||text.length>16000)throw Error("Enter a message of at most 16000 characters");
+    this.message(id,role,text.trim());
+    await this.changed();
+    return {ok:true};
+  }
   async pause(id: string, disable = true) {
     const bot = this.get(id); if (disable) bot.enabled = false;
     for (const job of this.jobs.filter(j => j.botId === id && ["arming", "running", "waiting"].includes(j.status))) {
