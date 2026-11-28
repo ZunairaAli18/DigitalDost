@@ -764,6 +764,12 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         approvalBox.removeAllViews();
 
         boolean missingA11y = com.artemis.helper.ArtemisAccessibilityService.getInstance() == null;
+        if (missingA11y) {
+            String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled != null && enabled.contains(getPackageName() + "/com.artemis.helper.ArtemisAccessibilityService")) {
+                missingA11y = false;
+            }
+        }
         boolean phoneArming = false;
         JSONArray jobs = botState.optJSONArray("jobs");
         if (jobs != null) {

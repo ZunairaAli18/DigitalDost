@@ -1237,7 +1237,11 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         requestQuiet("POST", "/bots/" + selected + "/read", json("messageId", id), value -> pendingRead = "", () -> pendingRead = "");
     }
 
-    private boolean accessibility() { return com.artemis.helper.ArtemisAccessibilityService.getInstance() != null; }
+    private boolean accessibility() {
+        if (com.artemis.helper.ArtemisAccessibilityService.getInstance() != null) return true;
+        String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return enabled != null && enabled.contains(getPackageName() + "/com.artemis.helper.ArtemisAccessibilityService");
+    }
 
     boolean hasMissingPermissions() {
         boolean notifications = getSystemService(NotificationManager.class).areNotificationsEnabled();
