@@ -56,11 +56,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private LinearLayout dostPanelContainer;
     private JSONObject dostState = new JSONObject();
     private String lastSpokenStep = "";
+    private String lastOfflineReply = "";
     private String pendingAttachmentLabel = "";
     private TextView floatingHintTag;
     private DostOfflineController offline;
     private final DostOfflineController.Listener offlineListener = () -> {
-        if (!isDestroyed() && screen.equals("Chat")) renderDostPanel();
+        if (isDestroyed()) return;
+        if (offline != null && offline.isActive() && !offline.isRunning()) {
+            String st = offline.getStatus();
+            if (st != null && !st.isEmpty() && !st.equals(lastOfflineReply) && !selected.isEmpty() && api != null) {
+                lastOfflineReply = st;
+                requestQuiet("POST", "/bots/" + selected + "/note", json("role", "assistant", "text", st), v -> refresh(false), () -> {});
+            }
+        }
+        if (screen.equals("Chat")) renderDostPanel();
     };
 
     interface Result { void done(Object value) throws Exception; }
@@ -1017,6 +1026,24 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if (dostPanelContainer == null || !screen.equals("Chat")) return;
         dostPanelContainer.removeAllViews();
 
+        if (offline != null && offline.isActive() && (!offline.getPlan().isEmpty() || api == null)) {
+            LinearLayout card = column();
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            AgentStyle.card(card);
+            card.addView(text(offline.getStatus(), 13));
+            if (!offline.getPlan().isEmpty()) {
+                LinearLayout actions = row();
+                actions.setPadding(0, dp(8), 0, 0);
+                button(actions, "Do it", () -> offline.runPlan(), true);
+                button(actions, "Show me", () -> offline.showMe(), false);
+                button(actions, "Cancel", () -> offline.cancelPlan(), false);
+                card.addView(actions);
+            }
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+            clp.setMargins(0, 0, 0, dp(8));
+            dostPanelContainer.addView(card, clp);
+        }
+
         // Optional Developer Trace view (visible ONLY when toggled on in Settings)
         if (getSharedPreferences("dost-prefs", 0).getBoolean("developerTrace", false)) {
             JSONArray trace = dostState.optJSONArray("developerTrace");
@@ -1053,11 +1080,18 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
         // Route offline-only or offline system-wide phone commands through DostOfflineController (from fb6d47c)
         if (offline != null && (offlineOnly || (offlineEnabled && offline.canHandleOffline(value)))) {
-            offline.submit(value);
-            if (!id.isEmpty()) requestQuiet("POST", "/bots/" + id + "/note", json("role", "user", "text", value), v -> refresh(false), () -> {});
+            lastOfflineReply = "";
             if (composer != null) composer.setText("");
             draft = "";
             if (!id.isEmpty()) getSharedPreferences("bot-chats", 0).edit().remove("draft-" + id).apply();
+            if (!id.isEmpty() && api != null) {
+                requestQuiet("POST", "/bots/" + id + "/note", json("role", "user", "text", value), v -> {
+                    refresh(false);
+                    offline.submit(value);
+                }, () -> offline.submit(value));
+            } else {
+                offline.submit(value);
+            }
             return;
         }
         if (offline != null) offline.clearSession();
