@@ -115,7 +115,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         // Offline mascot works even if backend token/runtime isn't ready yet!
         try {
-            api = new AgentApi((String) new JSONTokener(Io.text(new File(getFilesDir(), "state/token.json"))).nextValue());
+            api = AgentApi.fromContext(this);
         } catch (Exception ignored) {
             api = null;
         }

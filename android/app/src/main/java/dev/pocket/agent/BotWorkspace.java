@@ -46,6 +46,7 @@ final class BotWorkspace {
         if (tab.equals("Settings")) settingsHome();
         else if (tab.equals("Accessibility")) accessibilitySettings();
         else if (tab.equals("BYOK")) settings();
+        else if (tab.equals("Remote")) remoteBackendSettings();
         else if (tab.equals("Subscriptions")) subscriptions();
         else if (tab.equals("Permissions")) app.permissionSettings(scrolling());
     }
@@ -206,10 +207,52 @@ final class BotWorkspace {
         settingsRow(content, "Accessibility & Companion", "Read aloud, larger text, one step at a time, and developer trace", () -> app.showSettingsPage("Accessibility"), R.drawable.lucide_accessibility);
         settingsRow(content, "Bring your own subscription", "Install and sign in to a vendor CLI (BYOS)", () -> app.showSettingsPage("Subscriptions"), R.drawable.lucide_store);
         settingsRow(content, "Bring your own key", "Configure your LLM provider, base URL, and API key (BYOK)", () -> app.showSettingsPage("BYOK"), R.drawable.lucide_key_round);
+        settingsRow(content, "Remote Backend (OCI / Server)", AgentApi.hasRemote(app) ? "Connected to " + AgentApi.loadRemoteUrl(app) : "Point DigitalDost to a cloud-hosted backend (e.g. OCI)", () -> app.showSettingsPage("Remote"), R.drawable.lucide_store);
         settingsRow(content, "Permissions & background", "Floating pill overlay, ARTEMIS accessibility, and voice data", () -> app.showSettingsPage("Permissions"), R.drawable.lucide_shield_check);
         if (!app.getSharedPreferences("bot-setup", 0).getBoolean("seen-v2", false)) {
             app.button(content, "Continue to Dost", app::completeSetup, true);
         }
+    }
+
+    private void remoteBackendSettings() {
+        LinearLayout content = scrolling();
+        content.addView(app.muted("Connect DigitalDost to a hosted backend (such as an Oracle Cloud / OCI VM or your laptop on LAN). Leave blank to use the local on-device mode.", 13));
+        EditText urlField = app.field(content, "Backend URL (e.g. http://<OCI-IP>:8787)", AgentApi.loadRemoteUrl(app), false);
+        EditText tokenField = app.field(content, "Backend Bearer Token (from token.json)", AgentApi.loadRemoteToken(app), true);
+
+        LinearLayout actions = row();
+        content.addView(actions);
+        app.button(actions, "Save & Connect", () -> {
+            String u = urlField.getText().toString().trim();
+            String t = tokenField.getText().toString().trim();
+            AgentApi.saveRemote(app, u, t);
+            Toast.makeText(app, u.isEmpty() ? "Cleared remote backend (using local mode)" : "Saved remote backend — reconnecting...", Toast.LENGTH_SHORT).show();
+            app.recreate();
+        }, true);
+        button(actions, "Test", () -> {
+            String u = urlField.getText().toString().trim();
+            String t = tokenField.getText().toString().trim();
+            if (u.isEmpty() || t.isEmpty()) {
+                Toast.makeText(app, "Enter both Backend URL and Token first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Toast.makeText(app, "Testing connection...", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try {
+                    AgentApi probe = new AgentApi(u, t, 15000);
+                    probe.get("/state");
+                    app.runOnUiThread(() -> Toast.makeText(app, "Connected to remote backend!", Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+                    app.runOnUiThread(() -> Toast.makeText(app, "Connection failed: " + msg, Toast.LENGTH_LONG).show());
+                }
+            }).start();
+        });
+        button(content, "Clear Remote Backend (Use Local)", () -> {
+            AgentApi.saveRemote(app, "", "");
+            Toast.makeText(app, "Cleared remote backend", Toast.LENGTH_SHORT).show();
+            app.recreate();
+        });
     }
 
     private void accessibilitySettings() {

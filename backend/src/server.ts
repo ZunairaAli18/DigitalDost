@@ -136,7 +136,9 @@ export async function createApp(options: {
     }
     // The owner's own key only opens the phone from the phone itself. A paired device is the one
     // thing that may come from another host, because that is where it lives.
-    if (!isWebhook && !paired && host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
+    // Operators hosting the backend remotely (e.g. on OCI) can opt in via POCKET_ALLOW_REMOTE=1.
+    const allowRemote = process.env.POCKET_ALLOW_REMOTE === "1";
+    if (!isWebhook && !paired && !allowRemote && host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
       res.status(403).json({ error: "Invalid host" });
       return;
     }
@@ -589,8 +591,9 @@ if (
       process.env.POCKET_WORKSPACE || join(homedir(), "pocket-workspaces"),
     port,
   });
-  const server = runtime.app.listen(port, "127.0.0.1", () => {
-    console.log(`Pocket Agent listening at http://127.0.0.1:${port}`);
+  const listenHost = process.env.POCKET_HOST || "127.0.0.1";
+  const server = runtime.app.listen(port, listenHost, () => {
+    console.log(`Pocket Agent listening at http://${listenHost}:${port}`);
     console.log(
       `Pair in the Android app using the token printed by scripts/pair.sh. State: ${stateDir}`,
     );

@@ -6,11 +6,47 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 
 final class AgentApi {
+    private static final String REMOTE_PREFS = "dost-remote-backend";
+    private final String baseUrl;
     private final String token;
     private final int timeout;
     private volatile HttpURLConnection events;
-    AgentApi(String token) { this(token,45000); }
-    AgentApi(String token,int timeout) { this.token = token; this.timeout = timeout; }
+    AgentApi(String token) { this("http://127.0.0.1:8787", token, 45000); }
+    AgentApi(String token, int timeout) { this("http://127.0.0.1:8787", token, timeout); }
+    AgentApi(String baseUrl, String token, int timeout) {
+        String clean = (baseUrl == null || baseUrl.trim().isEmpty()) ? "http://127.0.0.1:8787" : baseUrl.trim().replaceAll("/+$", "");
+        if (clean.endsWith("/api")) clean = clean.substring(0, clean.length() - 4);
+        this.baseUrl = clean;
+        this.token = token == null ? "" : token.trim();
+        this.timeout = timeout;
+    }
+
+    static String loadRemoteUrl(android.content.Context ctx) {
+        return ctx.getSharedPreferences(REMOTE_PREFS, android.content.Context.MODE_PRIVATE).getString("url", "").trim();
+    }
+
+    static String loadRemoteToken(android.content.Context ctx) {
+        return ctx.getSharedPreferences(REMOTE_PREFS, android.content.Context.MODE_PRIVATE).getString("token", "").trim();
+    }
+
+    static boolean hasRemote(android.content.Context ctx) {
+        return !loadRemoteUrl(ctx).isEmpty() && !loadRemoteToken(ctx).isEmpty();
+    }
+
+    static void saveRemote(android.content.Context ctx, String url, String token) {
+        android.content.SharedPreferences.Editor ed = ctx.getSharedPreferences(REMOTE_PREFS, android.content.Context.MODE_PRIVATE).edit();
+        ed.putString("url", url == null ? "" : url.trim());
+        if (token != null) ed.putString("token", token.trim());
+        ed.apply();
+    }
+
+    static AgentApi fromContext(android.content.Context ctx) throws Exception {
+        if (hasRemote(ctx)) {
+            return new AgentApi(loadRemoteUrl(ctx), loadRemoteToken(ctx), 45000);
+        }
+        String localToken = (String) new JSONTokener(Io.text(new File(ctx.getFilesDir(), "state/token.json"))).nextValue();
+        return new AgentApi(localToken);
+    }
     Object request(String method, String path, JSONObject body) throws Exception {
         HttpURLConnection connection = connect(path);
         connection.setReadTimeout(timeout);
@@ -42,8 +78,9 @@ final class AgentApi {
     }
     void closeEvents() { HttpURLConnection connection = events; if (connection != null) connection.disconnect(); }
     private HttpURLConnection connect(String path) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection)new URL("http://127.0.0.1:8787/api" + path).openConnection();
-        connection.setConnectTimeout(3000); connection.setRequestProperty("Authorization", "Bearer " + token);
+        HttpURLConnection connection = (HttpURLConnection)new URL(baseUrl + "/api" + path).openConnection();
+        connection.setConnectTimeout(baseUrl.startsWith("http://127.0.0.1") ? 3000 : 12000);
+        connection.setRequestProperty("Authorization", "Bearer " + token);
         return connection;
     }
     static String encode(String text) { return UriEncoder.encode(text); }

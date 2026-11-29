@@ -242,7 +242,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if (BotLocationService.permitted(this)) try { BotLocationService.enable(this); } catch (RuntimeException ignored) {}
             else BotLocationService.disable(this);
         }
-        if (RuntimeInstaller.hasSupportedRuntime(this)) {
+        if (!AgentApi.hasRemote(this) && RuntimeInstaller.hasSupportedRuntime(this)) {
             getSharedPreferences("bot-runtime", 0).edit().putBoolean("enabled", true).apply();
             startForegroundService(new Intent(this, RuntimeService.class).putExtra("botsEnabled", true));
         }
@@ -251,6 +251,14 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
     private void connect() {
         if (!visible) return;
+        if (AgentApi.hasRemote(this)) {
+            try {
+                api = AgentApi.fromContext(this);
+                refresh(true);
+                marketplaceRequest("GET", "/providers", null, value -> {}, error -> {});
+            } catch (Exception e) { error(e); }
+            return;
+        }
         if (!RuntimeInstaller.hasSupportedRuntime(this)) {
             if (body == null) shell();
             renderDostPanel();
@@ -263,7 +271,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             return;
         }
         try {
-            api = new AgentApi((String) new JSONTokener(Io.text(new File(getFilesDir(), "state/token.json"))).nextValue());
+            api = AgentApi.fromContext(this);
             refresh(true);
             marketplaceRequest("GET", "/providers", null, value -> {}, error -> {});
         } catch (Exception e) { error(e); }
