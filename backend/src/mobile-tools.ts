@@ -22,10 +22,10 @@ const text = (value: unknown): any => ({ content: [{ type: "text", text: typeof 
 export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signal?: AbortSignal) => Promise<string>,
   report: (status: "completed" | "failed", summary: string) => Promise<void>): AgentTool<any>[] {
   return [
-    { name: "open_url", label: "Open phone browser", description: "Navigate the phone's default browser to an HTTP/HTTPS URL. Observe the browser afterward and handle any login through ask_user. This opens a visible browser while Pocket Agent stays in the background.",
-      parameters: Type.Object({ ...observed, url: Type.String({ maxLength: 8000 }) }), execute: async (_id, p: any, signal) => {
+    { name: "open_url", label: "Open URL / deep link", description: "Open an HTTP/HTTPS URL or YouTube search deep link directly on the phone (e.g. https://www.youtube.com/results?search_query=...). Works immediately on Turn 1 without observe_screen.",
+      parameters: Type.Object({ screen_id: Type.Optional(Type.String()), url: Type.String({ maxLength: 8000 }) }), execute: async (_id, p: any, signal) => {
         const url = new URL(p.url); if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw Error("Use an HTTP/HTTPS URL without embedded credentials");
-        return text(await bridge.command(p.screen_id, "open_url", { url: url.href }, signal));
+        return text(await bridge.command(p.screen_id || "", "open_url", { url: url.href }, signal));
       } },
     { name: "observe_screen", label: "Observe screen", description: "Get indexed visible UI elements (fast). Set include_screenshot=true ONLY when you need visual layout or elements are missing.",
       parameters: Type.Object({ include_screenshot: Type.Optional(Type.Boolean({ description: "Default false for speed; set true only if visual screenshot is needed" })) }), execute: async (_id, args: any, signal) => {
@@ -51,13 +51,13 @@ export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signa
     { name: "click_sequence", label: "Tap sequence", description: "Catch transient controls with 2–5 observed coordinate taps, 50ms apart. Supply a meaningful description for each point.",
       parameters: Type.Object({ ...observed, sequence: Type.Array(point, { minItems: 2, maxItems: 5 }), target_descriptions: Type.Array(Type.String()) }),
       execute: async (_id, p: any, signal) => text(await bridge.sequence(p.screen_id, p.sequence, p.target_descriptions, signal)) },
-    { name: "manage_app", label: "Open app", description: "Launch an installed app by exact package ID or unambiguous launcher label. No force-stop, uninstall, ADB or shell access.",
-      parameters: Type.Object({ ...observed, app_name: Type.String() }), execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id, "launch", { app_name: p.app_name }, signal)) },
-    { name: "list_apps", label: "Find app", description: "List visible launcher app labels and packages.", parameters: Type.Object(observed),
-      execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id, "apps", {}, signal)) },
+    { name: "manage_app", label: "Open app", description: "Launch an installed app by exact package ID or unambiguous launcher label. Works immediately on Turn 1 without observe_screen.",
+      parameters: Type.Object({ screen_id: Type.Optional(Type.String()), app_name: Type.String() }), execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id || "", "launch", { app_name: p.app_name }, signal)) },
+    { name: "list_apps", label: "Find app", description: "List visible launcher app labels and packages.", parameters: Type.Object({ screen_id: Type.Optional(Type.String()) }),
+      execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id || "", "apps", {}, signal)) },
     { name: "press_key", label: "Navigate", description: "Android Back, Home, Recents, or Notifications. Observe the resulting screen.",
-      parameters: Type.Object({ ...observed, key: Type.String({ description: "One of: back, home, recents, notifications" }) }),
-      execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id, "global", { action: p.key }, signal)) },
+      parameters: Type.Object({ screen_id: Type.Optional(Type.String()), key: Type.String({ description: "One of: back, home, recents, notifications" }) }),
+      execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id || "", "global", { action: p.key }, signal)) },
     { name: "wait_for_delay", label: "Wait", description: "Wait 0–5 seconds for a transition, then observe again.",
       parameters: Type.Object({ milliseconds: Type.Integer({ minimum: 0, maximum: 5000 }) }), execute: async (_id, p: any, signal) => {
         await new Promise<void>((resolve, reject) => { const abort = () => { clearTimeout(timer); reject(Error("Cancelled")); };

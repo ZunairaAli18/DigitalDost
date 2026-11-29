@@ -148,7 +148,7 @@ export class MobileTasks {
     });
     this.agents.set(id, agent); await this.changed(task);
     const context = task.history.slice(-12).map((h) => h.role + ": " + h.text.slice(0, 1000)).join("\n");
-    const instruction = task.prompt + (context ? "\n\nPrior task progress (verify against the live device):\n" + context : "") + "\nObserve the current screen first. Continue until you report_task_status or ask_user.";
+    const instruction = task.prompt + (context ? "\n\nPrior task progress (verify against the live device):\n" + context : "") + "\nAct immediately (use open_url or manage_app directly on Turn 1 if launching an app/URL). Continue until report_task_status or ask_user.";
     void (async () => {
       try {
         await agent.prompt(instruction);
