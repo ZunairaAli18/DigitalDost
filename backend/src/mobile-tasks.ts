@@ -127,16 +127,38 @@ export class MobileTasks {
         if (++turns >= 120) { task.status = "paused"; task.error = "Reached 120 turns. Review progress and resume to continue."; await this.changed(task); return { action: "end" }; }
       },
     });
+    let loopAborts = 0;
+    const hasRepetitionLoop = (s: string) => {
+      if (s.length < 180) return false;
+      const tail = s.slice(-60);
+      const first = s.indexOf(tail);
+      const second = first >= 0 ? s.indexOf(tail, first + 1) : -1;
+      return second > first && s.indexOf(tail, second + 1) > second;
+    };
     agent.subscribe((event: any) => {
-      if (event.type === "message_update" && task.status === "running" && Date.now() - lastPreview > 400) {
+      if (event.type === "message_update" && task.status === "running" && Date.now() - lastPreview > 350) {
         const streaming: any = agent.state.streamingMessage;
         const preview = (streaming?.content || []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n");
-        if (preview) { lastPreview = Date.now(); task.output = safe(preview).slice(0, 6000); void this.changed(task).catch(() => {}); }
+        if (preview) {
+          if (hasRepetitionLoop(preview)) {
+            loopAborts++;
+            task.trace.push({ time: Date.now(), text: "aborted repetition loop" });
+            agent.abort();
+            return;
+          }
+          lastPreview = Date.now();
+          task.output = safe(preview).slice(0, 6000);
+          void this.changed(task).catch(() => {});
+        }
       }
       if (event.type === "message_end") {
         const message = event.message;
         if (message.role === "assistant" && message.stopReason === "error" && task.status === "running") {
-          task.status = "paused"; task.error = safe(message.errorMessage || "The model request failed. Review your connection and resume.");
+          if (loopAborts > 0 && /abort/i.test(String(message.errorMessage || ""))) {
+            // Recovered via repetition-loop abort; retry loop below will re-prompt cleanly.
+          } else {
+            task.status = "paused"; task.error = safe(message.errorMessage || "The model request failed. Review your connection and resume.");
+          }
         }
         const value = safe(typeof message.content === "string" ? message.content : (message.content || []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n"));
         if (value) task.history.push({ role: message.role, text: value.slice(0, 10000) });
