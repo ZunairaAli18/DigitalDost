@@ -80,6 +80,9 @@ final class ArtemisRelay {
                 String path = cmd.optString("path", "/ping");
                 Object bodyObj = cmd.opt("body");
                 if (!id.isEmpty()) {
+                    if (path.startsWith("/action") || path.startsWith("/snapshot")) {
+                        ensureFloatingMascot(app);
+                    }
                     forwardAndReply(remoteUrl, remoteToken, id, path, bodyObj);
                 }
             } catch (InterruptedException e) {
@@ -91,6 +94,18 @@ final class ArtemisRelay {
             } finally {
                 if (pollConn != null) pollConn.disconnect();
             }
+        }
+    }
+
+    private static void ensureFloatingMascot(Context app) {
+        try {
+            if (!android.provider.Settings.canDrawOverlays(app)) return;
+            if (MobileOverlayService.isShowing()) return;
+            android.content.Intent intent = new android.content.Intent(app, MobileOverlayService.class);
+            intent.putExtra("expand", false);
+            app.startForegroundService(intent);
+        } catch (Exception e) {
+            Log.w(TAG, "Could not auto-start floating mascot: " + e.getMessage());
         }
     }
 
