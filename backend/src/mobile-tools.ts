@@ -2,10 +2,21 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { ArtemisBridge } from "./artemis.js";
 
-const point = Type.Tuple([Type.Number({ minimum: 0, maximum: 1000 }), Type.Number({ minimum: 0, maximum: 1000 })]);
-const target = Type.Union([Type.Integer({ minimum: 0 }), point]);
+const point = Type.Array(Type.Number({ minimum: 0, maximum: 1000 }), { minItems: 2, maxItems: 2, description: "Coordinate pair [x, y] in 0–1000 scale" });
 const observed = { screen_id: Type.String() };
-const targeted = { ...observed, target, target_description: Type.Optional(Type.String()) };
+const targeted = {
+  ...observed,
+  index: Type.Optional(Type.Integer({ minimum: 0, description: "Observed element index from observe_screen" })),
+  point: Type.Optional(point),
+  target_description: Type.Optional(Type.String()),
+};
+const pickTarget = (p: any): number | [number, number] => {
+  if (typeof p.index === "number") return p.index;
+  if (Array.isArray(p.point) && p.point.length === 2) return [Number(p.point[0]), Number(p.point[1])];
+  if (typeof p.target === "number") return p.target;
+  if (Array.isArray(p.target) && p.target.length === 2) return [Number(p.target[0]), Number(p.target[1])];
+  throw Error("Provide either index (observed element index) or point ([x, y] in 0–1000 scale)");
+};
 const text = (value: unknown): any => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], details: {} });
 
 export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signal?: AbortSignal) => Promise<string>,
@@ -28,13 +39,13 @@ export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signa
         if (screen.screenshot) result.content.push({ type: "image", data: screen.screenshot, mimeType: "image/jpeg" });
         return result;
       } },
-    { name: "click", label: "Tap", description: "Tap a current observed element index, or an observed coordinate pair in 0–1000 scale. Coordinate targets require target_description. Never guess coordinates.",
-      parameters: Type.Object(targeted), execute: async (_id, p: any, signal) => text(await bridge.target("tap", p.screen_id, p.target, p.target_description, {}, signal)) },
-    { name: "long_press", label: "Long press", description: "Long press a freshly observed target.", parameters: Type.Object(targeted),
-      execute: async (_id, p: any, signal) => text(await bridge.target("long_press", p.screen_id, p.target, p.target_description, { duration: 700 }, signal)) },
-    { name: "input_text", label: "Enter text", description: "Tap and replace text in an observed editable field. Ask the user to handle passwords/authentication in the target app.",
+    { name: "click", label: "Tap", description: "Tap a current observed element by index, or an observed point [x, y] in 0–1000 scale. Point targets require target_description. Never guess coordinates.",
+      parameters: Type.Object(targeted), execute: async (_id, p: any, signal) => text(await bridge.target("tap", p.screen_id, pickTarget(p), p.target_description, {}, signal)) },
+    { name: "long_press", label: "Long press", description: "Long press a freshly observed element index or point.", parameters: Type.Object(targeted),
+      execute: async (_id, p: any, signal) => text(await bridge.target("long_press", p.screen_id, pickTarget(p), p.target_description, { duration: 700 }, signal)) },
+    { name: "input_text", label: "Enter text", description: "Tap and replace text in an observed editable field (pass index or point). Ask the user to handle passwords/authentication in the target app.",
       parameters: Type.Object({ ...targeted, text: Type.String({ maxLength: 4000 }) }),
-      execute: async (_id, p: any, signal) => text(await bridge.type(p.screen_id, p.target, p.text, p.target_description, signal)) },
+      execute: async (_id, p: any, signal) => text(await bridge.type(p.screen_id, pickTarget(p), p.text, p.target_description, signal)) },
     { name: "swipe", label: "Scroll", description: "Swipe between observed points in 0–1000 scale; then observe again.",
       parameters: Type.Object({ ...observed, from: point, to: point }), execute: async (_id, p: any, signal) => text(await bridge.swipe(p.screen_id, p.from, p.to, signal)) },
     { name: "click_sequence", label: "Tap sequence", description: "Catch transient controls with 2–5 observed coordinate taps, 50ms apart. Supply a meaningful description for each point.",
@@ -45,7 +56,7 @@ export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signa
     { name: "list_apps", label: "Find app", description: "List visible launcher app labels and packages.", parameters: Type.Object(observed),
       execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id, "apps", {}, signal)) },
     { name: "press_key", label: "Navigate", description: "Android Back, Home, Recents, or Notifications. Observe the resulting screen.",
-      parameters: Type.Object({ ...observed, key: Type.Union([Type.Literal("back"), Type.Literal("home"), Type.Literal("recents"), Type.Literal("notifications")]) }),
+      parameters: Type.Object({ ...observed, key: Type.String({ description: "One of: back, home, recents, notifications" }) }),
       execute: async (_id, p: any, signal) => text(await bridge.command(p.screen_id, "global", { action: p.key }, signal)) },
     { name: "wait_for_delay", label: "Wait", description: "Wait 0–5 seconds for a transition, then observe again.",
       parameters: Type.Object({ milliseconds: Type.Integer({ minimum: 0, maximum: 5000 }) }), execute: async (_id, p: any, signal) => {
@@ -55,7 +66,7 @@ export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signa
     { name: "ask_user", label: "Ask you", description: "Pause device actions and ask for missing information, a decision, or a manual login. Reply arrives through the floating panel. Do not ask for passwords or payment secrets in chat.",
       parameters: Type.Object({ question: Type.String({ minLength: 1, maxLength: 2000 }) }), execute: async (_id, p: any, signal) => text(await ask(p.question, signal)) },
     { name: "report_task_status", label: "Task result", description: "Report completed only after verifying the goal on a fresh screen. Report failed with the specific blocking reason.",
-      parameters: Type.Object({ status: Type.Union([Type.Literal("completed"), Type.Literal("failed")]), summary: Type.String({ minLength: 1, maxLength: 6000 }) }),
-      execute: async (_id, p: any) => { await report(p.status, p.summary); return text("Result recorded"); } },
+      parameters: Type.Object({ status: Type.String({ description: "Either completed or failed" }), summary: Type.String({ minLength: 1, maxLength: 6000 }) }),
+      execute: async (_id, p: any) => { await report(p.status === "failed" ? "failed" : "completed", p.summary); return text("Result recorded"); } },
   ];
 }
