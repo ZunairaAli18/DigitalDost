@@ -27,13 +27,13 @@ export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signa
         const url = new URL(p.url); if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw Error("Use an HTTP/HTTPS URL without embedded credentials");
         return text(await bridge.command(p.screen_id, "open_url", { url: url.href }, signal));
       } },
-    { name: "observe_screen", label: "Observe screen", description: "Get the current Android screenshot and indexed visible elements. Always observe before acting and again after an action to verify its outcome.",
-      parameters: Type.Object({}), execute: async (_id, _args, signal) => {
-        const screen = await bridge.observe(signal);
+    { name: "observe_screen", label: "Observe screen", description: "Get indexed visible UI elements (fast). Set include_screenshot=true ONLY when you need visual layout or elements are missing.",
+      parameters: Type.Object({ include_screenshot: Type.Optional(Type.Boolean({ description: "Default false for speed; set true only if visual screenshot is needed" })) }), execute: async (_id, args: any, signal) => {
+        const screen = await bridge.observe(signal, Boolean(args?.include_screenshot));
         const value = { screen_id: screen.id, package: screen.package, width: screen.width, height: screen.height,
-          coordinate_scale: "0–1000", total_elements: screen.elements.length, truncated: screen.elements.length > 250,
-          elements: screen.elements.slice(0, 250).map((e, index) => ({ index, text: e.password ? "[password]" : e.text,
-            description: e["content-desc"], resource_id: e["resource-id"], bounds: e.bounds, clickable: e.clickable, editable: e.editable, enabled: e.enabled })),
+          coordinate_scale: "0–1000", total_elements: screen.elements.length, truncated: screen.elements.length > 150,
+          elements: screen.elements.slice(0, 150).map((e, index) => ({ index, text: e.password ? "[password]" : e.text,
+            description: e["content-desc"], resource_id: e["resource-id"], clickable: e.clickable, editable: e.editable, enabled: e.enabled })),
           screenshot_error: screen.screenshotError };
         const result = text(value);
         if (screen.screenshot) result.content.push({ type: "image", data: screen.screenshot, mimeType: "image/jpeg" });

@@ -132,8 +132,9 @@ export class ArtemisBridge {
     try { return { ready: true, ...await this.request("/ping") }; }
     catch { return { ready: false, task_allowed: false, error: "Enable Pocket Agent in Android Accessibility settings" }; }
   }
-  async observe(signal?: AbortSignal): Promise<Screen> {
-    const raw = await this.request("/snapshot?fields=elements", undefined, signal);
+  async observe(signal?: AbortSignal, includeScreenshot = false): Promise<Screen> {
+    const endpoint = includeScreenshot ? "/snapshot?fields=elements" : "/dump?fields=elements";
+    const raw = await this.request(endpoint, undefined, signal);
     if (!Number.isFinite(raw.width) || !Number.isFinite(raw.height) || raw.width <= 0 || raw.height <= 0)
       throw Error("Invalid display dimensions from Artemis");
     this.last = { id: randomUUID(), captured: Date.now(), package: raw.package || "", width: raw.width,
@@ -148,9 +149,13 @@ export class ArtemisBridge {
     return createHash("sha256").update(JSON.stringify([screen.package, screen.width, screen.height, screen.rotation,
       (screen.elements || []).map((e: any) => this.signature(e))])).digest("hex");
   }
-  private async fresh(screenId: string, signal?: AbortSignal) {
+  private async fresh(screenId: string, signal?: AbortSignal, requireDump = true) {
     if (!this.last || screenId !== this.last.id || Date.now() - this.last.captured > 60000)
       throw Error("Observation expired. Call observe_screen again before acting.");
+    // Fast path: skip redundant /dump round-trip over remote relay when observation is fresh (< 15s)
+    if (!requireDump || (artemisRelay.isConnected() && Date.now() - this.last.captured < 15000)) {
+      return this.last;
+    }
     const current = await this.request("/dump?fields=elements", undefined, signal);
     if (current.package !== this.last.package || current.width !== this.last.width || current.height !== this.last.height)
       throw Error("The foreground app or display changed. Observe again.");
@@ -188,7 +193,9 @@ export class ArtemisBridge {
     return "Text entered. Observe and verify the field.";
   }
   async command(screenId: string, cmd: string, args: any = {}, signal?: AbortSignal) {
-    await this.fresh(screenId, signal);
+    if (!["launch", "open_url", "global", "apps"].includes(cmd)) {
+      await this.fresh(screenId, signal, false);
+    }
     const result = await this.request("/action", { cmd, ...args }, signal);
     this.last = undefined;
     return result;
