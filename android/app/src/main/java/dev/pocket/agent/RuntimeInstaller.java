@@ -13,13 +13,19 @@ import java.util.zip.ZipInputStream;
 
 final class RuntimeInstaller {
     interface Progress { void update(String message); }
-    static synchronized File install(Context context, Progress progress) throws Exception {
-        String abi = null;
+    static String findSupportedAbi(Context context) {
         for (String candidate : Build.SUPPORTED_ABIS) {
             try (InputStream ignored = context.getAssets().open("runtime/" + candidate + ".json")) {
-                abi = candidate; break;
-            } catch (FileNotFoundException ignored) {}
+                return candidate;
+            } catch (IOException ignored) {}
         }
+        return null;
+    }
+    static boolean hasSupportedRuntime(Context context) {
+        return findSupportedAbi(context) != null;
+    }
+    static synchronized File install(Context context, Progress progress) throws Exception {
+        String abi = findSupportedAbi(context);
         if (abi == null) throw new IOException("This APK has no runtime for this device. Install the matching arm64 or x86_64 APK.");
         JSONObject metadata;
         try (InputStream in = context.getAssets().open("runtime/" + abi + ".json")) {

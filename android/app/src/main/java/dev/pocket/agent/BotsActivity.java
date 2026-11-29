@@ -233,13 +233,21 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if (BotLocationService.permitted(this)) try { BotLocationService.enable(this); } catch (RuntimeException ignored) {}
             else BotLocationService.disable(this);
         }
-        getSharedPreferences("bot-runtime", 0).edit().putBoolean("enabled", true).apply();
-        startForegroundService(new Intent(this, RuntimeService.class).putExtra("botsEnabled", true));
+        if (RuntimeInstaller.hasSupportedRuntime(this)) {
+            getSharedPreferences("bot-runtime", 0).edit().putBoolean("enabled", true).apply();
+            startForegroundService(new Intent(this, RuntimeService.class).putExtra("botsEnabled", true));
+        }
         connect();
     }
 
     private void connect() {
         if (!visible) return;
+        if (!RuntimeInstaller.hasSupportedRuntime(this)) {
+            if (body == null) shell();
+            renderDostPanel();
+            if (screen.equals("Chat")) renderThread();
+            return;
+        }
         if (!RuntimeService.ready) {
             showLoadingScreen(RuntimeService.status);
             main.postDelayed(this::connect, 1000);
