@@ -1,12 +1,123 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { Response } from "express";
 
 export type Target = number | [number, number];
 export type Screen = { id: string; captured: number; package: string; width: number; height: number; rotation: number; elements: any[]; screenshot?: string; screenshotError?: string };
-/** Artemis helper protocol v2, transported locally without ADB or a remote host. */
+
+interface PendingRelay {
+  id: string;
+  path: string;
+  body?: unknown;
+  resolve: (value: any) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** Outbound HTTP long-poll hub allowing a remote backend (e.g. OCI) to drive a phone's local Artemis CommandServer. */
+export class ArtemisRelayHub {
+  private lastPollAt = 0;
+  private waiter: { res: Response; timer: ReturnType<typeof setTimeout> } | null = null;
+  private queue: PendingRelay[] = [];
+  private inflight = new Map<string, PendingRelay>();
+
+  isConnected(): boolean {
+    return this.waiter !== null || (Date.now() - this.lastPollAt < 35_000);
+  }
+
+  poll(res: Response) {
+    this.lastPollAt = Date.now();
+    if (this.waiter) {
+      clearTimeout(this.waiter.timer);
+      try { this.waiter.res.status(204).end(); } catch {}
+      this.waiter = null;
+    }
+    if (this.queue.length > 0) {
+      const next = this.queue.shift()!;
+      this.inflight.set(next.id, next);
+      res.json({ id: next.id, path: next.path, body: next.body });
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (this.waiter?.res === res) {
+        this.waiter = null;
+        try { res.status(204).end(); } catch {}
+      }
+    }, 25_000);
+    this.waiter = { res, timer };
+    res.on("close", () => {
+      if (this.waiter?.res === res) {
+        clearTimeout(this.waiter.timer);
+        this.waiter = null;
+      }
+    });
+  }
+
+  complete(id: string, status: number, data: any, error?: string) {
+    this.lastPollAt = Date.now();
+    const pending = this.inflight.get(id);
+    if (!pending) return;
+    this.inflight.delete(id);
+    clearTimeout(pending.timer);
+    if (error) {
+      pending.reject(Error(error));
+    } else if (status >= 400 || data?.success === false) {
+      pending.reject(Error(data?.error || `Android accessibility operation failed (HTTP ${status})`));
+    } else {
+      pending.resolve(data);
+    }
+  }
+
+  send(path: string, body?: unknown, signal?: AbortSignal): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => {
+        this.queue = this.queue.filter(item => item.id !== id);
+        this.inflight.delete(id);
+        reject(Error("Timed out waiting for phone Artemis relay"));
+      }, 20_000);
+      const entry: PendingRelay = { id, path, body, resolve, reject, timer };
+      if (signal) {
+        if (signal.aborted) {
+          clearTimeout(timer);
+          reject(Error("Aborted"));
+          return;
+        }
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          this.queue = this.queue.filter(item => item.id !== id);
+          this.inflight.delete(id);
+          reject(Error("Aborted"));
+        }, { once: true });
+      }
+      if (this.waiter) {
+        const w = this.waiter;
+        this.waiter = null;
+        clearTimeout(w.timer);
+        this.inflight.set(id, entry);
+        try {
+          w.res.json({ id, path, body });
+        } catch (err: any) {
+          this.inflight.delete(id);
+          clearTimeout(timer);
+          reject(Error(err?.message || "Relay poll disconnected"));
+        }
+      } else {
+        this.queue.push(entry);
+      }
+    });
+  }
+}
+
+export const artemisRelay = new ArtemisRelayHub();
+
+/** Artemis helper protocol v2, transported locally or via the outbound phone relay. */
 export class ArtemisBridge {
   last?: Screen;
   constructor(private token: string, private base = "http://127.0.0.1:18889") {}
   private async request(path: string, body?: unknown, signal?: AbortSignal) {
+    if (artemisRelay.isConnected()) {
+      return artemisRelay.send(path, body, signal);
+    }
     const response = await fetch(this.base + path, {
       method: body ? "POST" : "GET",
       headers: { "X-Artemis-Token": this.token, "Content-Type": "application/json" },

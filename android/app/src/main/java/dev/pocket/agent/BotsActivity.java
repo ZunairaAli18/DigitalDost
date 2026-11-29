@@ -253,6 +253,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if (!visible) return;
         if (AgentApi.hasRemote(this)) {
             try {
+                ArtemisRelay.ensureRunning(this);
                 api = AgentApi.fromContext(this);
                 refresh(true);
                 marketplaceRequest("GET", "/providers", null, value -> {}, error -> {});

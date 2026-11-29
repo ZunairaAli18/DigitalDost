@@ -11,6 +11,10 @@ public final class MobileAccess {
     public static boolean allowed() { return authorized; }
     static void authorize(boolean value) { authorized = value; }
     public static void syncToken(Context context) {
+        if (AgentApi.hasRemote(context)) {
+            TokenStore.set(AgentApi.loadRemoteToken(context));
+            return;
+        }
         try { TokenStore.set((String)new JSONTokener(Io.text(new File(context.getFilesDir(),"state/token.json"))).nextValue()); }
         catch(Exception ignored) { TokenStore.set(null); }
     }

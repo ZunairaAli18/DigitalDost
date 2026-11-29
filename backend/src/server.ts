@@ -27,7 +27,7 @@ import {Previews} from './previews.js';
 import {Webhooks} from './webhooks.js';
 import {BackupModel} from './backup-model.js';
 import { testConnection } from "./models.js";
-import { ArtemisBridge } from "./artemis.js";
+import { ArtemisBridge, artemisRelay } from "./artemis.js";
 import { ArtemisScreenPort } from "./dost/screen-port.js";
 import { DostOrchestrator } from "./dost/orchestrator.js";
 import { execFile } from "node:child_process";
@@ -161,7 +161,7 @@ export async function createApp(options: {
     });
     next();
   });
-  app.use(express.json({ limit: "2mb" }));
+  app.use(express.json({ limit: "8mb" }));
   registerMarketplaceCallback(app,connectors,port);
   app.use("/api", (req, res, next) => {
     if (req.path === "/webhooks/bot" || req.path.startsWith("/webhooks/bot/")) {
@@ -337,6 +337,11 @@ export async function createApp(options: {
   app.post("/api/connectors", async (req, res) => { if (sessions.anyBusy() || mobile.anyBusy()) throw Error("Pause agents before changing connections"); res.status(201).json(await connectors.save(req.body)); });
   app.post("/api/connectors/:id/test", async (req, res) => res.json(await connectors.inspect(req.params.id)));
   app.delete("/api/connectors/:id", async (req, res) => { if (sessions.anyBusy() || mobile.anyBusy()) throw Error("Pause agents before changing connections"); await connectors.remove(req.params.id); res.json({ ok: true }); });
+  app.get("/api/artemis/poll", (_req, res) => artemisRelay.poll(res));
+  app.post("/api/artemis/result", (req, res) => {
+    artemisRelay.complete(String(req.body?.id || ""), Number(req.body?.status || 200), req.body?.data, req.body?.error);
+    res.json({ ok: true });
+  });
   app.get("/api/mobile/health", async (_req, res) => res.json(await mobile.health()));
   app.get("/api/mobile/tasks", (_req, res) => res.type("json").send(redact(mobile.list())));
   app.post("/api/mobile/tasks", async (req, res) => res.status(201).json(await mobile.create(req.body.prompt)));
