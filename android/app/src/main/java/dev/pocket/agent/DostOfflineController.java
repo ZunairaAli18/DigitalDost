@@ -173,11 +173,13 @@ public final class DostOfflineController {
         }
 
         if (!needsApproval) {
+            ensureFloatingMascot();
             log("Execution", "running " + parsed.steps().size() + " safe step(s) directly");
             runSteps(parsed.steps(), "auto-executed");
             return;
         }
 
+        ensureFloatingMascot();
         plan = parsed.steps();
         plannedPackage = currentPackage();
         log("Execution", "awaiting approval for " + plan.size() + " sensitive step(s) on " + plannedPackage);
@@ -276,8 +278,21 @@ public final class DostOfflineController {
         panelAtTop = false;
         clearHighlight();
         log("AI", "starting native AI agent for: " + request.trim());
+        ensureFloatingMascot();
         aiAgent = new DostAiAgent(this);
         aiAgent.run(appContext, request.trim(), gen);
+    }
+
+    private void ensureFloatingMascot() {
+        try {
+            if (!android.provider.Settings.canDrawOverlays(appContext)) return;
+            if (MobileOverlayService.isShowing()) return;
+            Intent intent = new Intent(appContext, MobileOverlayService.class);
+            intent.putExtra("expand", false);
+            appContext.startForegroundService(intent);
+        } catch (Exception e) {
+            Log.w(TAG, "Could not auto-start floating mascot", e);
+        }
     }
 
     boolean isGeneration(int gen) {

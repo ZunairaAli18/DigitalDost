@@ -30,6 +30,7 @@ import java.util.concurrent.*;
 public class MobileOverlayService extends Service implements DostOfflineController.Listener {
     public static volatile String activeTask = "";
     private static volatile MobileOverlayService instance;
+    public static boolean isShowing() { return instance != null && !instance.closing; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService requests = Executors.newFixedThreadPool(2);
