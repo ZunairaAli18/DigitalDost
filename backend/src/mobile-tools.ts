@@ -25,26 +25,34 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
   if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
 });
 
-const formatScreen = (screen: any, note?: string) => ({
-  ...(note ? { action_result: note } : {}),
-  screen_id: screen.id,
-  package: screen.package,
-  width: screen.width,
-  height: screen.height,
-  coordinate_scale: "0–1000",
-  total_elements: screen.elements.length,
-  truncated: screen.elements.length > 120,
-  elements: screen.elements.slice(0, 120).map((e: any, index: number) => ({
-    index,
-    text: e.password ? "[password]" : e.text,
-    description: e["content-desc"],
-    resource_id: e["resource-id"],
-    clickable: e.clickable,
-    editable: e.editable,
-    enabled: e.enabled,
-  })),
-  ...(screen.screenshotError ? { screenshot_error: screen.screenshotError } : {}),
-});
+const formatScreen = (screen: any, note?: string) => {
+  const compact: any[] = [];
+  for (let index = 0; index < screen.elements.length; index++) {
+    const e = screen.elements[index];
+    const t = e.password ? "[password]" : (e.text || "").trim();
+    const d = (e["content-desc"] || "").trim();
+    if (!t && !d && !e.editable) continue;
+    const item: any = { index };
+    if (t) item.text = t.slice(0, 140);
+    if (d && d !== t) item.description = d.slice(0, 140);
+    if (e.clickable) item.clickable = true;
+    if (e.editable) item.editable = true;
+    compact.push(item);
+    if (compact.length >= 90) break;
+  }
+  return {
+    ...(note ? { action_result: note } : {}),
+    screen_id: screen.id,
+    package: screen.package,
+    width: screen.width,
+    height: screen.height,
+    coordinate_scale: "0–1000",
+    total_elements: screen.elements.length,
+    shown_elements: compact.length,
+    elements: compact,
+    ...(screen.screenshotError ? { screenshot_error: screen.screenshotError } : {}),
+  };
+};
 
 export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signal?: AbortSignal) => Promise<string>,
   report: (status: "completed" | "failed", summary: string) => Promise<void>): AgentTool<any>[] {

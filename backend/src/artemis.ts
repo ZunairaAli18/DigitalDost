@@ -201,10 +201,18 @@ export class ArtemisBridge {
     return result;
   }
   async swipe(screenId: string, from: [number, number], to: [number, number], signal?: AbortSignal) {
-    const current = await this.fresh(screenId, signal);
-    const [x1, y1] = this.coordinates(from, current, "swipe start");
-    const [x2, y2] = this.coordinates(to, current, "swipe end");
-    return this.command(screenId, "swipe", { x1, y1, x2, y2, duration: 350 }, signal);
+    const screen = this.last;
+    if (!screen || screenId !== screen.id || Date.now() - screen.captured > 60000)
+      throw Error("Observation expired. Call observe_screen again before swiping.");
+    if (!Array.isArray(from) || from.length !== 2 || !Array.isArray(to) || to.length !== 2)
+      throw Error("Swipe from/to must be [x, y] in 0–1000 scale");
+    const x1 = Math.min(screen.width - 1, Math.max(0, from[0] * screen.width / 1000));
+    const y1 = Math.min(screen.height - 1, Math.max(0, from[1] * screen.height / 1000));
+    const x2 = Math.min(screen.width - 1, Math.max(0, to[0] * screen.width / 1000));
+    const y2 = Math.min(screen.height - 1, Math.max(0, to[1] * screen.height / 1000));
+    const result = await this.request("/action", { cmd: "swipe", x1, y1, x2, y2, duration: 350 }, signal);
+    this.last = undefined;
+    return result;
   }
   async sequence(screenId: string, points: [number, number][], descriptions: string[], signal?: AbortSignal) {
     if (points.length < 2 || points.length > 5 || descriptions.length !== points.length) throw Error("Use 2–5 described points");
