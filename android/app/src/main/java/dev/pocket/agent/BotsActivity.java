@@ -361,8 +361,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
 
     private void chatOptions(View anchor) {
-        if (detail == null || detail.optJSONObject("bot") == null) return;
-        JSONObject bot = detail.optJSONObject("bot");
+        JSONObject bot = detail == null ? null : detail.optJSONObject("bot");
         String botId = selected;
         LinearLayout menu = column(); menu.setPadding(dp(10), dp(10), dp(10), dp(10));
         View glass = GlassControls.wrap(menu, 22f, false);
@@ -400,6 +399,11 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             offlineBadge.setTextColor(next ? AgentStyle.GREEN : AgentStyle.MUTED);
             Toast.makeText(this, next ? "Offline mode ON — LLM disabled" : "Offline mode OFF — LLM enabled", Toast.LENGTH_SHORT).show();
         });
+
+        if (bot == null) {
+            popup.showAsDropDown(anchor, 0, dp(8), Gravity.END);
+            return;
+        }
 
         View divider = new View(this); divider.setBackgroundColor(AgentStyle.BORDER);
         menu.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
