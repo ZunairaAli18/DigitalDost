@@ -1221,7 +1221,8 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 } catch (Exception ignored) {}
             });
         } else {
-            offline.submit(value);
+            if (!offlineOnly) offline.submitWithAi(value);
+            else offline.submit(value);
         }
     }
 

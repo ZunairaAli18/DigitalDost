@@ -53,8 +53,9 @@ final class BotWorkspace {
     private void settings() {
         final int epoch = generation;
         LinearLayout content = scrolling();
-        JSONObject saved = app.currentState().optJSONObject("settings");
-        if (saved == null) return;
+        JSONObject backendSaved = app.currentState().optJSONObject("settings");
+        final boolean hasBackend = backendSaved != null;
+        JSONObject saved = hasBackend ? backendSaved : DostAiAgent.loadAsSettingsJson(app);
         content.addView(app.muted("Connect your own LLM API key for DigitalDost (BYOK).", 13));
         final int[] protocol = { saved.optString("api").equals("anthropic-messages") ? 2 : saved.optString("api").equals("openai-completions") ? 1 : 0 };
         LinearLayout protocols = AgentStyle.segment(app);
@@ -122,15 +123,32 @@ final class BotWorkspace {
         content.addView(actions);
         app.button(actions, "Save settings", () -> {
             try {
-                app.request("PUT", "/settings", connection.get(), v -> {
-                    app.currentState().put("settings", v);
+                String prov = protocol[0] == 2 ? "anthropic" : "openai";
+                DostAiAgent.saveConfig(app, prov, base.getText().toString().trim(), key.getText().toString(), model.getText().toString().trim());
+                if (hasBackend) {
+                    app.request("PUT", "/settings", connection.get(), v -> {
+                        app.currentState().put("settings", v);
+                        Toast.makeText(app, "Model connection saved", Toast.LENGTH_SHORT).show();
+                    });
+                } else {
                     Toast.makeText(app, "Model connection saved", Toast.LENGTH_SHORT).show();
-                });
+                }
             } catch (Exception e) { app.error(e); }
         }, true);
         button(actions, "Test API", () -> {
             try {
-                app.request("POST", "/settings/test", connection.get(), v -> Toast.makeText(app, "Connected", Toast.LENGTH_SHORT).show());
+                if (hasBackend) {
+                    app.request("POST", "/settings/test", connection.get(), v -> Toast.makeText(app, "Connected", Toast.LENGTH_SHORT).show());
+                } else {
+                    String prov = protocol[0] == 2 ? "anthropic" : "openai";
+                    String enteredKey = key.getText().toString().trim();
+                    String effectiveKey = enteredKey.isEmpty() ? DostAiAgent.loadConfig(app).apiKey : enteredKey;
+                    DostAiAgent.Config cfg = new DostAiAgent.Config(prov, base.getText().toString().trim(), effectiveKey, model.getText().toString().trim());
+                    Toast.makeText(app, "Testing API...", Toast.LENGTH_SHORT).show();
+                    DostAiAgent.testConnection(cfg,
+                        () -> Toast.makeText(app, "Connected!", Toast.LENGTH_SHORT).show(),
+                        err -> Toast.makeText(app, "API test failed: " + err, Toast.LENGTH_LONG).show());
+                }
             } catch (Exception e) { app.error(e); }
         });
 
@@ -139,12 +157,18 @@ final class BotWorkspace {
         content.addView(useAs);
         app.button(useAs, byokCurrent ? "Your own key is active" : "Use your own key as the model", () -> {
             try {
-                JSONObject payload = connection.get();
-                payload.put("executionProvider", "byok");
-                app.request("PUT", "/settings", payload, v -> {
-                    app.currentState().put("settings", v);
+                String prov = protocol[0] == 2 ? "anthropic" : "openai";
+                DostAiAgent.saveConfig(app, prov, base.getText().toString().trim(), key.getText().toString(), model.getText().toString().trim());
+                if (hasBackend) {
+                    JSONObject payload = connection.get();
+                    payload.put("executionProvider", "byok");
+                    app.request("PUT", "/settings", payload, v -> {
+                        app.currentState().put("settings", v);
+                        Toast.makeText(app, "Your own key is now active", Toast.LENGTH_SHORT).show();
+                    });
+                } else {
                     Toast.makeText(app, "Your own key is now active", Toast.LENGTH_SHORT).show();
-                });
+                }
             } catch (Exception e) { app.error(e); }
         }, !byokCurrent);
         content.addView(app.muted("Companion logic and screen checks run on your phone. Model requests go only to your configured provider.", 12));

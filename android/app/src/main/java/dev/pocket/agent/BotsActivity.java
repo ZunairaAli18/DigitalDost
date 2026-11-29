@@ -1031,7 +1031,12 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             card.setPadding(dp(12), dp(10), dp(12), dp(10));
             AgentStyle.card(card);
             card.addView(text(offline.getStatus(), 13));
-            if (!offline.getPlan().isEmpty()) {
+            if (offline.isRunning()) {
+                LinearLayout actions = row();
+                actions.setPadding(0, dp(8), 0, 0);
+                button(actions, "Stop", () -> offline.stop(), false);
+                card.addView(actions);
+            } else if (!offline.getPlan().isEmpty()) {
                 LinearLayout actions = row();
                 actions.setPadding(0, dp(8), 0, 0);
                 button(actions, "Do it", () -> offline.runPlan(), true);
@@ -1092,6 +1097,13 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             } else {
                 offline.submit(value);
             }
+            return;
+        }
+        // Native on-device BYOK AI phone-control loop when Linux/Node backend is absent (e.g. armeabi-v7a)
+        if (offline != null && api == null) {
+            if (composer != null) composer.setText("");
+            draft = "";
+            offline.submitWithAi(value);
             return;
         }
         if (offline != null) offline.clearSession();

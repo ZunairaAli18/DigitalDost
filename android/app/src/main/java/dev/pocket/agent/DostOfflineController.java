@@ -80,6 +80,8 @@ public final class DostOfflineController {
     private boolean active = false;
     private boolean panelAtTop = false;
     private int generation = 0;
+    private DostAiAgent aiAgent;
+    private List<Item> lastAiItems = Collections.emptyList();
     private String status = "Offline Dost ready. Say or type a command like \"YouTube kholo\", \"call Ammi\", \"screen parho\", or \"tap Settings\".";
 
     private DostOfflineController(Context context) {
@@ -243,6 +245,7 @@ public final class DostOfflineController {
     public void stop() {
         generation++;
         running = false;
+        if (aiAgent != null) aiAgent.cancel();
         plan = Collections.emptyList();
         ui.removeCallbacksAndMessages(null);
         clearHighlight();
@@ -254,11 +257,162 @@ public final class DostOfflineController {
     public void clearSession() {
         generation++;
         running = false;
+        if (aiAgent != null) aiAgent.cancel();
         active = false;
         plan = Collections.emptyList();
         panelAtTop = false;
         clearHighlight();
         notifyChanged();
+    }
+
+    public void submitWithAi(String request) {
+        if (request == null || request.trim().isEmpty()) return;
+        generation++;
+        final int gen = generation;
+        if (aiAgent != null) aiAgent.cancel();
+        active = true;
+        running = true;
+        plan = Collections.emptyList();
+        panelAtTop = false;
+        clearHighlight();
+        log("AI", "starting native AI agent for: " + request.trim());
+        aiAgent = new DostAiAgent(this);
+        aiAgent.run(appContext, request.trim(), gen);
+    }
+
+    boolean isGeneration(int gen) {
+        return generation == gen;
+    }
+
+    void updateAiStatus(int gen, String message, boolean speakAloud) {
+        ui.post(() -> {
+            if (generation != gen) return;
+            setStatus(message, speakAloud);
+        });
+    }
+
+    void finishAi(int gen, String message) {
+        ui.post(() -> {
+            if (generation != gen) return;
+            running = false;
+            setStatus(message, true);
+        });
+    }
+
+    String installedAppsSummary() {
+        PackageManager pm = appContext.getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(
+            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        StringBuilder sb = new StringBuilder();
+        int count = Math.min(apps.size(), 40);
+        for (int i = 0; i < count; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(apps.get(i).loadLabel(pm));
+        }
+        return sb.toString();
+    }
+
+    String observeScreenForAi() {
+        final String[] out = { "" };
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        ui.post(() -> {
+            try {
+                if (a11y() == null) {
+                    out[0] = "(Accessibility service not enabled — can still open apps, dial, or answer questions.)";
+                } else {
+                    String pkg = currentPackage();
+                    List<Item> items = observe();
+                    lastAiItems = items;
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("Active package: ").append(pkg).append("\n");
+                    int limit = Math.min(items.size(), 80);
+                    for (int i = 0; i < limit; i++) {
+                        Item it = items.get(i);
+                        sb.append("[").append(i).append("] ").append(it.label);
+                        if (it.editable) sb.append(" (editable)");
+                        else if (it.clickTarget != null) sb.append(" (clickable)");
+                        sb.append("\n");
+                    }
+                    if (items.isEmpty()) sb.append("(No readable elements on screen)\n");
+                    out[0] = sb.toString();
+                }
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(4, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        return out[0];
+    }
+
+    String executeAiActionBlocking(int gen, org.json.JSONObject cmd) {
+        final String[] out = { "Timed out." };
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final String action = cmd.optString("action", "").trim().toLowerCase(Locale.ROOT);
+        ui.post(() -> {
+            if (generation != gen) { out[0] = "Cancelled."; latch.countDown(); return; }
+            Consumer<Result> cb = r -> {
+                out[0] = (r.ok ? "OK: " : "FAILED: ") + r.message;
+                latch.countDown();
+            };
+            switch (action) {
+                case "open_app":
+                    openApp(cmd.optString("app", ""), cb);
+                    break;
+                case "dial":
+                    call(cmd.optString("target", ""), cb);
+                    break;
+                case "tap_index": {
+                    int idx = cmd.optInt("index", -1);
+                    List<Item> items = lastAiItems;
+                    if (idx < 0 || idx >= items.size()) {
+                        cb.accept(new Result(false, "Invalid element index " + idx));
+                    } else {
+                        Item match = items.get(idx);
+                        if (DostCommands.sensitive(match.label)) {
+                            cb.accept(new Result(false, "Blocked sensitive button \"" + match.label + "\" — ask user to tap it."));
+                        } else {
+                            drawHighlight(match.bounds);
+                            boolean ok = (match.clickTarget != null && match.clickTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                                || tapAt(match.bounds);
+                            ui.postDelayed(() -> {
+                                clearHighlight();
+                                cb.accept(new Result(ok, ok ? "Tapped \"" + match.label + "\"." : "Could not tap \"" + match.label + "\"."));
+                            }, 500);
+                        }
+                    }
+                    break;
+                }
+                case "tap_text":
+                    tap(cmd.optString("text", ""), 0, cb);
+                    break;
+                case "type_text": {
+                    String txt = cmd.optString("text", "");
+                    if (cmd.optBoolean("submit", false)) search(txt, cb);
+                    else type(txt, cb);
+                    break;
+                }
+                case "scroll":
+                    scroll(!"up".equalsIgnoreCase(cmd.optString("direction", "down")), cb);
+                    break;
+                case "press_key": {
+                    String k = cmd.optString("key", "back").toLowerCase(Locale.ROOT);
+                    if ("home".equals(k)) global(AccessibilityService.GLOBAL_ACTION_HOME, "Went home.", cb);
+                    else if ("recents".equals(k)) global(AccessibilityService.GLOBAL_ACTION_RECENTS, "Opened recents.", cb);
+                    else if ("notifications".equals(k)) global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, "Opened notifications.", cb);
+                    else global(AccessibilityService.GLOBAL_ACTION_BACK, "Went back.", cb);
+                    break;
+                }
+                case "wait": {
+                    long ms = Math.max(200, Math.min(4000, cmd.optLong("ms", 1000)));
+                    ui.postDelayed(() -> cb.accept(new Result(true, "Waited " + ms + "ms.")), ms);
+                    break;
+                }
+                default:
+                    cb.accept(new Result(false, "Unknown action: " + action));
+            }
+        });
+        try { latch.await(10, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        return out[0];
     }
 
     /** Guidance mode for the first pending step: explain & highlight without acting. */
