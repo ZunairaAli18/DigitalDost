@@ -873,6 +873,29 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
 
     private void startVoiceInput() {
+        if (DeepgramVoice.hasKey(this)) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 101);
+                return;
+            }
+            DostSpeech.stop();
+            DeepgramVoice.toggle(this, new DeepgramVoice.Callback() {
+                @Override public void onState(String status) {
+                    Toast.makeText(BotsActivity.this, status, Toast.LENGTH_SHORT).show();
+                }
+                @Override public void onTranscript(String text) {
+                    if (composer != null) {
+                        composer.setText(text);
+                        composer.setSelection(composer.getText().length());
+                        send();
+                    }
+                }
+                @Override public void onError(String message) {
+                    Toast.makeText(BotsActivity.this, message, Toast.LENGTH_SHORT).show();
+                }
+            });
+            return;
+        }
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Dost in English or Urdu");

@@ -322,9 +322,21 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         return !id.isEmpty() && (task.optString("status").equals("running") || task.optString("status").equals("waiting"));
     }
 
+    private boolean isBotJobBusy() {
+        JSONArray jobs = botState.optJSONArray("jobs");
+        if (jobs == null) return false;
+        for (int i = 0; i < jobs.length(); i++) {
+            JSONObject job = jobs.optJSONObject(i);
+            if (job == null) continue;
+            String st = job.optString("status");
+            if ("running".equals(st) || "arming".equals(st) || "waiting".equals(st)) return true;
+        }
+        return false;
+    }
+
     private boolean busy() {
         String ds = dostState.optString("status", "idle");
-        return offline.isRunning() || listening || mobileLive() || ds.equals("observing") || ds.equals("executing");
+        return offline.isRunning() || listening || mobileLive() || isBotJobBusy() || ds.equals("observing") || ds.equals("executing");
     }
 
     private void applyGlass() {
@@ -603,6 +615,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 meta.addView(detail);
                 captions.addView(meta);
                 header.addView(captions, new LinearLayout.LayoutParams(0, -2, 1));
+                if (expanded) icon(header, "open", "Open DigitalDost app", () -> startActivity(new Intent(this, BotsActivity.class).putExtra("botId", ownerId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
                 icon(header, expanded ? "down" : "up", expanded ? "Collapse DigitalDost panel" : "Expand DigitalDost panel", this::toggle);
                 if (expanded) icon(header, "close", "Dismiss Floating Dost Mascot", this::dismiss);
             }
@@ -621,7 +634,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 logs.setPadding(0, dp(4), 0, dp(4));
                 logs.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 logScroll.addView(logs);
-                surface.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(156)));
+                surface.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(210)));
 
                 approvalBox = new LinearLayout(this);
                 approvalBox.setOrientation(LinearLayout.VERTICAL);
@@ -635,16 +648,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 questionLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
                 surface.addView(questionLabel);
 
-                // Offline Quick Actions Strip (Read screen | Back | Home | Scroll ↓ | Scroll ↑ | Help)
-                HorizontalScrollView quickScroll = new HorizontalScrollView(this);
-                quickScroll.setHorizontalScrollBarEnabled(false);
-                quickRow = new LinearLayout(this);
-                quickRow.setGravity(Gravity.CENTER_VERTICAL);
-                quickRow.setPadding(0, dp(4), 0, dp(2));
-                quickScroll.addView(quickRow);
-                surface.addView(quickScroll, new LinearLayout.LayoutParams(-1, -2));
-
-                // Composer with Offline Voice Mic + Send
+                // Simplified Composer: Text Input + Deepgram Voice Mic + Send
                 LinearLayout composer = new LinearLayout(this);
                 composer.setGravity(Gravity.CENTER_VERTICAL);
                 composer.setPadding(0, dp(6), 0, 0);
@@ -692,12 +696,10 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 safetyRow = new LinearLayout(this);
                 safetyRow.setGravity(Gravity.CENTER_VERTICAL);
                 safetyRow.setPadding(0, dp(6), 0, 0);
+                safetyRow.setVisibility(View.GONE);
                 surface.addView(safetyRow);
-
-                controls = new LinearLayout(this);
-                controls.setGravity(Gravity.CENTER_VERTICAL);
-                controls.setPadding(0, dp(4), 0, 0);
-                surface.addView(controls);
+                controls = null;
+                quickRow = null;
             }
         }
 
@@ -708,17 +710,26 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         if (!circle) {
             JSONObject activeQuestion = task.optJSONObject("question");
             String activeQuestionText = activeQuestion == null ? "" : activeQuestion.optString("text", "").trim();
+            String liveStep = "";
+            if (mobileLive()) {
+                JSONArray tr = task.optJSONArray("trace");
+                if (tr != null && tr.length() > 0) {
+                    JSONObject lastTr = tr.optJSONObject(tr.length() - 1);
+                    if (lastTr != null) liveStep = lastTr.optString("text", "").trim();
+                }
+            }
+            boolean botJobRunning = isBotJobBusy();
             String statusTitle = !activeQuestionText.isEmpty() ? "DigitalDost · Question"
-                : listening ? "Listening…"
+                : listening ? "Listening (EN/UR)…"
+                : !liveStep.isEmpty() ? "Dost · " + liveStep
+                : (live || botJobRunning) ? "Dost is thinking…"
                 : offline.isRunning() ? "Dost is working offline…"
-                : offline.isActive() ? "DigitalDost · Offline"
-                : "DigitalDost · " + formatStatus(dostState.optString("status", "idle"));
+                : "DigitalDost";
             heading.setText(statusTitle);
-            ((ShimmerTextView) heading).active(live && activeQuestionText.isEmpty());
+            ((ShimmerTextView) heading).active((live || botJobRunning) && activeQuestionText.isEmpty());
             detail.setVisibility(View.GONE);
 
             if (expanded) {
-                renderQuickActions();
                 String chatSig = buildFloatingChatSignature();
                 if (!bodySignature.equals(chatSig)) {
                     bodySignature = chatSig;
@@ -731,12 +742,19 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 questionLabel.setText(notice);
                 questionLabel.setTextColor(!activeQuestionText.isEmpty() ? 0xffffcc79 : AgentStyle.TEXT);
                 questionLabel.setVisibility(notice.isEmpty() ? View.GONE : View.VISIBLE);
-                answer.setHint(!activeQuestionText.isEmpty() ? "Type your reply here…" : "e.g. YouTube kholo, screen parho, call Ammi…");
+                answer.setHint(!activeQuestionText.isEmpty() ? "Type or speak your reply…" : "Ask Dost in English or Urdu…");
                 send.setEnabled(!sending);
                 send.setAlpha(sending || draft.trim().isEmpty() ? .5f : 1f);
 
-                renderSafetyBar();
-                renderBottomActions();
+                if (safetyRow != null) {
+                    safetyRow.removeAllViews();
+                    if (live || botJobRunning || offline.isRunning()) {
+                        safetyRow.setVisibility(View.VISIBLE);
+                        pillButton(safetyRow, "Stop", this::dostStop, false, 0xff7f1d1d);
+                    } else {
+                        safetyRow.setVisibility(View.GONE);
+                    }
+                }
             }
         }
         sizePanel();
@@ -1289,6 +1307,27 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             render();
             return;
         }
+        if (DeepgramVoice.hasKey(this)) {
+            DostSpeech.stop();
+            DeepgramVoice.toggle(this, new DeepgramVoice.Callback() {
+                @Override public void onState(String status) {
+                    listening = DeepgramVoice.isRecording();
+                    feedback = status;
+                    render();
+                }
+                @Override public void onTranscript(String text) {
+                    listening = false;
+                    feedback = "";
+                    dispatchCommand(text);
+                }
+                @Override public void onError(String message) {
+                    listening = false;
+                    feedback = message;
+                    render();
+                }
+            });
+            return;
+        }
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             recognizer.setRecognitionListener(new RecognitionListener() {
@@ -1324,6 +1363,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
 
     private void stopListening() {
         listening = false;
+        DeepgramVoice.stop();
         if (recognizer != null) {
             try { recognizer.cancel(); } catch (Exception ignored) {}
         }
