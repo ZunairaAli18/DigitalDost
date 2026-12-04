@@ -1136,6 +1136,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private void send() {
         String value = composer.getText().toString().trim();
         if (value.isEmpty()) return;
+        DostSpeech.acknowledgeCommand(this, value);
         String id = selected;
         boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
