@@ -52,7 +52,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private EditText answer;
     private float startX, startY;
     private int windowX, windowY;
-    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "", pendingUserEcho = "", lastNotifiedLabel = "", lastPollSignature = "", lastAutoExpandedQuestionId = "";
+    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "", pendingUserEcho = "", lastNotifiedLabel = "", lastPollSignature = "", lastAutoExpandedQuestionId = "", lastSpokenTaskOutput = "";
     private long pendingUserEchoAt = 0L;
     private JSONObject botState = new JSONObject();
     private LinearLayout header, captions, meta, logs, modeRow, approvalBox, quickRow, safetyRow, controls;
@@ -277,6 +277,14 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                     lastAutoExpandedQuestionId = pendingQid;
                     expanded = true;
                     changed = true;
+                    String qText = pendingQ.optString("text", "").trim();
+                    if (!qText.isEmpty()) DostSpeech.speak(this, qText, false);
+                }
+                String taskStatus = task.optString("status", "");
+                String taskOut = task.optString("output", "").trim();
+                if ("completed".equals(taskStatus) && !taskOut.isEmpty() && !taskOut.equals(lastSpokenTaskOutput)) {
+                    lastSpokenTaskOutput = taskOut;
+                    DostSpeech.speak(this, taskOut, false);
                 }
                 feedback = "";
                 if (changed) render();
