@@ -1239,6 +1239,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         JSONObject pendingQ = task.optJSONObject("question");
         String pendingQid = pendingQ == null ? "" : pendingQ.optString("id", "");
         if (!id.isEmpty() && !pendingQid.isEmpty() && api != null) {
+            DostSpeech.speak(this, "Got it, entering that now.", false);
             sending = true;
             feedback = "Sending reply…";
             render();
@@ -1266,6 +1267,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
             });
             return;
         }
+        DostSpeech.acknowledgeCommand(this, pendingUserEcho);
         render();
         boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
         if (offlineOnly || api == null) {
