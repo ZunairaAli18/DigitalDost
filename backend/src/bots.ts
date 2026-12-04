@@ -237,6 +237,10 @@ export class Bots {
   async cancel(id: string, jobId: string) { const bot = this.get(id); const job = this.jobs.find(j => j.id === jobId && j.botId === id); if (!job) throw Error("Task not found"); if (["completed", "failed", "cancelled"].includes(job.status)) return; job.status = "cancelled"; if (job.phoneTaskId || job.mobileTaskId) await this.mobile.interrupt((job.phoneTaskId || job.mobileTaskId)!, true); if (this.jobs.every(j => j.botId !== id || !["running", "waiting"].includes(j.status))) this.sessions.stop(bot.sessionId); await this.changed(); }
   phoneRequest() { if (!this.enabled) return null; const j = this.jobs.find(j => (j.status === "arming" || j.phoneArming) && ["arming", "running", "waiting"].includes(j.status) && this.get(j.botId).enabled); return j ? { taskId: j.phoneTaskId || j.mobileTaskId, botId:j.botId,botName: this.get(j.botId).name } : null; }
   armPhone(taskId: string) { const pending = this.phoneRequest(); if (!pending || pending.taskId !== taskId) throw Error("Phone task is no longer waiting for its controller"); this.armed.add(taskId); }
+  private isDirectMobileCommand(text: string): boolean {
+    const t = text.toLowerCase();
+    return /\b(youtube|yt|bykea|indrive|foodpanda|whatsapp|ssgc|sngpl|sui\s*gas|viewbill|flashlight|torch|brightness|google\s*form|kholo|chalao|play\s+kardo|book\s+karo|order\s+karo)\b/.test(t);
+  }
   private async profile(bot: Bot, job: BotJob) {
     const tools = [...browserTools(bot.id, this.browserBridge), agentReachTool(this.redact,(request,signal)=>runAgentReach(request,signal,{stateDir:this.store.dir})),...await this.connectors.tools(bot.connectors),...researchTools(()=>this.store.read("device-location",{enabled:false})),...integrationTools(this.connectors),sharedWorkspaceTool(this.projects,(command,signal)=>this.sessions.runSharedCommand(command,signal))];
     if(this.previews)tools.push(this.previews.tool(bot.id));
@@ -324,8 +328,9 @@ export class Bots {
         if (!["coding", "unified", "browser"].includes(bot.kind) && (this.mobile.anyBusy() || this.jobs.some(j => j.mobileTaskId && ["arming", "running", "waiting"].includes(j.status)))) continue;
         job.updated = now; bot.runs++;
         try {
-          if (["coding", "unified", "browser"].includes(bot.kind)) { job.status = "running"; await this.changed(); const profile = await this.profile(bot, job); if (this.enabled && bot.enabled && job.status === "running") { this.sessions.setTrust(bot.sessionId, bot.allowShell); await this.sessions.prompt(bot.sessionId, job.text, profile); } }
-          else { if (!job.mobileTaskId) { const task = await this.mobile.create(bot.role + "\n\n" + (bot.kind === "browser" ? "Use the phone's browser for this task. " : "") + job.text, bot.id); job.mobileTaskId = task.id; } job.status = "arming"; await this.changed(); }
+          const directMobile = this.isDirectMobileCommand(job.text) && !this.mobile.anyBusy() && !this.jobs.some(j => j.mobileTaskId && ["arming", "running", "waiting"].includes(j.status));
+          if (["coding", "unified", "browser"].includes(bot.kind) && !directMobile) { job.status = "running"; await this.changed(); const profile = await this.profile(bot, job); if (this.enabled && bot.enabled && job.status === "running") { this.sessions.setTrust(bot.sessionId, bot.allowShell); await this.sessions.prompt(bot.sessionId, job.text, profile); } }
+          else { if (!job.mobileTaskId) { const task = await this.mobile.create(job.text, bot.id); job.mobileTaskId = task.id; } job.status = "arming"; await this.changed(); }
         } catch (e) { if (["running", "arming", "waiting"].includes(job.status)) await this.finish(job, "failed", this.redact(String(e))); }
       }
     } finally { this.ticking = false; }
