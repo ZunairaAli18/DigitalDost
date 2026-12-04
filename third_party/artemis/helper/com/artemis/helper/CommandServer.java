@@ -375,6 +375,7 @@ public class CommandServer extends Thread {
                         resp.put("success", false);
                         resp.put("error", "Invalid coordinates");
                     } else {
+                        GhostCursorOverlay.showTap(service, x, y, "Tap");
                         resp.put("success", GestureController.tap(service, x, y, tapTimeout));
                     }
                     break;
@@ -386,6 +387,7 @@ public class CommandServer extends Thread {
                         resp.put("success", false);
                         resp.put("error", "Invalid coordinates");
                     } else {
+                        GhostCursorOverlay.showTap(service, dtx, dty, "Tap");
                         resp.put("success", GestureController.doubleTap(service, dtx, dty, dtTimeout));
                     }
                     break;
@@ -397,6 +399,7 @@ public class CommandServer extends Thread {
                         resp.put("success", false);
                         resp.put("error", "Invalid coordinates");
                     } else {
+                        GhostCursorOverlay.showTap(service, lpx, lpy, "Hold");
                         resp.put("success", GestureController.longPress(service, lpx, lpy, lpDuration, 2500L));
                     }
                     break;
@@ -406,6 +409,7 @@ public class CommandServer extends Thread {
                     float x2 = (float) params.optDouble("x2", -1.0);
                     float y2 = (float) params.optDouble("y2", -1.0);
                     long dur = params.optLong("duration", 300L);
+                    GhostCursorOverlay.showSwipe(service, x1, y1, x2, y2);
                     resp.put("success", GestureController.swipe(service, x1, y1, x2, y2, dur, 3000L));
                     break;
                 case "type":
