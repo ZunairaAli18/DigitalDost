@@ -112,12 +112,14 @@ final class DeepgramVoice {
                 long startedAt = System.currentTimeMillis();
                 long lastSpeechAt = 0L;
                 boolean heardSpeech = false;
+                double peakRms = 0;
 
                 while (RECORDING.get()) {
                     int n = recorder.read(chunk, 0, chunk.length);
                     if (n > 0) {
                         pcm.write(chunk, 0, n);
                         double rms = computeRms(chunk, n);
+                        if (rms > peakRms) peakRms = rms;
                         long now = System.currentTimeMillis();
                         if (rms >= SPEECH_RMS_THRESHOLD) {
                             heardSpeech = true;
@@ -136,8 +138,9 @@ final class DeepgramVoice {
                 recorder = null;
 
                 byte[] rawPcm = pcm.toByteArray();
-                if (rawPcm.length < 1600) {
-                    UI.post(() -> cb.onError("Didn't catch any audio. Try speaking again."));
+                Log.i(TAG, "Recorded " + rawPcm.length + " bytes, peakRms=" + Math.round(peakRms));
+                if (rawPcm.length < 1600 || peakRms < 25) {
+                    UI.post(() -> cb.onError("Mic input is silent (check emulator ... -> Microphone -> Virtual microphone)."));
                     return;
                 }
 
