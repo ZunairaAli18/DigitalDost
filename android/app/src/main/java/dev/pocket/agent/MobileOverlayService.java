@@ -52,7 +52,7 @@ public class MobileOverlayService extends Service implements DostOfflineControll
     private EditText answer;
     private float startX, startY;
     private int windowX, windowY;
-    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "", pendingUserEcho = "";
+    private String ownerId = "", bodySignature = "", feedback = "", lastSpokenGuidance = "", lastSyncedOffline = "", pendingUserEcho = "", lastNotifiedLabel = "", lastPollSignature = "", lastAutoExpandedQuestionId = "";
     private long pendingUserEchoAt = 0L;
     private JSONObject botState = new JSONObject();
     private LinearLayout header, captions, meta, logs, modeRow, approvalBox, quickRow, safetyRow, controls;
@@ -242,9 +242,14 @@ public class MobileOverlayService extends Service implements DostOfflineControll
 
             final JSONObject fetched = mobile, identity = state, nextDost = fetchedDost;
             final String fetchedOwner = owner;
+            final String pollSignature = (mobile == null ? "" : mobile.toString()) + "|" + (state == null ? "" : state.toString()) + "|" + (fetchedDost == null ? "" : fetchedDost.toString());
             main.post(() -> {
                 if (closing) return;
-                AgentStyle.applyTheme(this);
+                boolean changed = !pollSignature.equals(lastPollSignature);
+                if (changed) {
+                    lastPollSignature = pollSignature;
+                    AgentStyle.applyTheme(this);
+                }
                 if (identity != null) {
                     botState = identity;
                     avatarBot = identity.optJSONObject("bot");
@@ -266,11 +271,21 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 }
                 if (fetched != null) { task = fetched; id = task.optString("id"); activeTask = id; }
                 else if (identity != null) { task = new JSONObject(); id = ""; activeTask = ""; }
+                JSONObject pendingQ = task.optJSONObject("question");
+                String pendingQid = pendingQ == null ? "" : pendingQ.optString("id", "");
+                if (!pendingQid.isEmpty() && !pendingQid.equals(lastAutoExpandedQuestionId)) {
+                    lastAutoExpandedQuestionId = pendingQid;
+                    expanded = true;
+                    changed = true;
+                }
                 feedback = "";
-                render();
+                if (changed) render();
                 String statusLabel = offline.isRunning() ? "Dost is helping offline…"
                     : (dostState.optBoolean("active", false) ? "Dost · " + dostState.optString("status", "ready") : "Dost mascot is ready");
-                notifications.notify(2, notification(statusLabel));
+                if (!statusLabel.equals(lastNotifiedLabel)) {
+                    lastNotifiedLabel = statusLabel;
+                    notifications.notify(2, notification(statusLabel));
+                }
             });
         } catch (Exception ignored) {
             // Silently keep offline mode functional even when backend isn't reachable.
@@ -691,12 +706,15 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         }
 
         if (!circle) {
-            String statusTitle = listening ? "Listening…"
+            JSONObject activeQuestion = task.optJSONObject("question");
+            String activeQuestionText = activeQuestion == null ? "" : activeQuestion.optString("text", "").trim();
+            String statusTitle = !activeQuestionText.isEmpty() ? "DigitalDost · Question"
+                : listening ? "Listening…"
                 : offline.isRunning() ? "Dost is working offline…"
                 : offline.isActive() ? "DigitalDost · Offline"
                 : "DigitalDost · " + formatStatus(dostState.optString("status", "idle"));
             heading.setText(statusTitle);
-            ((ShimmerTextView) heading).active(live);
+            ((ShimmerTextView) heading).active(live && activeQuestionText.isEmpty());
             detail.setVisibility(View.GONE);
 
             if (expanded) {
@@ -709,10 +727,11 @@ public class MobileOverlayService extends Service implements DostOfflineControll
                 }
                 renderApprovalBox();
 
-                String notice = !feedback.isEmpty() ? feedback : "";
+                String notice = !activeQuestionText.isEmpty() ? activeQuestionText : (!feedback.isEmpty() ? feedback : "");
                 questionLabel.setText(notice);
+                questionLabel.setTextColor(!activeQuestionText.isEmpty() ? 0xffffcc79 : AgentStyle.TEXT);
                 questionLabel.setVisibility(notice.isEmpty() ? View.GONE : View.VISIBLE);
-                answer.setHint("e.g. YouTube kholo, screen parho, call Ammi…");
+                answer.setHint(!activeQuestionText.isEmpty() ? "Type your reply here…" : "e.g. YouTube kholo, screen parho, call Ammi…");
                 send.setEnabled(!sending);
                 send.setAlpha(sending || draft.trim().isEmpty() ? .5f : 1f);
 
@@ -1191,10 +1210,39 @@ public class MobileOverlayService extends Service implements DostOfflineControll
         pendingUserEcho = value == null ? "" : value.trim();
         pendingUserEchoAt = System.currentTimeMillis();
         bodySignature = "";
+        JSONObject pendingQ = task.optJSONObject("question");
+        String pendingQid = pendingQ == null ? "" : pendingQ.optString("id", "");
+        if (!id.isEmpty() && !pendingQid.isEmpty() && api != null) {
+            sending = true;
+            feedback = "Sending reply…";
+            render();
+            final String taskId = id;
+            requests.execute(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("questionId", pendingQid);
+                    body.put("text", pendingUserEcho);
+                    api.request("POST", "/mobile/tasks/" + taskId + "/answer", body);
+                    main.post(() -> {
+                        sending = false;
+                        feedback = "";
+                        expanded = false;
+                        render();
+                        pollSoon();
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        sending = false;
+                        feedback = "Could not send reply: " + e.getMessage();
+                        render();
+                    });
+                }
+            });
+            return;
+        }
         render();
         boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
-        boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
-        if (offlineOnly || (offlineEnabled && offline.canHandleOffline(value))) {
+        if (offlineOnly || api == null) {
             syncNote("user", value);
             offline.submit(value);
             return;

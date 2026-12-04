@@ -116,6 +116,12 @@ export function mobileTools(bridge: ArtemisBridge, ask: (question: string, signa
         await bridge.command(p.screen_id || "", "global", { action: p.key }, signal);
         return actAndObserve("Pressed " + p.key + ".", 550, signal);
       } },
+    { name: "set_flashlight", label: "Flashlight", description: "Turn the phone flashlight/torch ON or OFF directly (works on Turn 1 without observe_screen).",
+      parameters: Type.Object({ enabled: Type.Boolean({ description: "true to turn flashlight ON, false to turn OFF" }) }),
+      execute: async (_id, p: any, signal) => text(await bridge.command("", "flashlight", { enabled: !!p.enabled }, signal)) },
+    { name: "set_brightness", label: "Brightness", description: "Increase, decrease, or set screen brightness directly (works on Turn 1 without observe_screen).",
+      parameters: Type.Object({ action: Type.String({ description: "One of: up, down, set" }), level: Type.Optional(Type.Integer({ minimum: 5, maximum: 100, description: "Target percentage (5-100) when action is set" })) }),
+      execute: async (_id, p: any, signal) => text(await bridge.command("", "brightness", { action: p.action, level: p.level }, signal)) },
     { name: "wait_for_delay", label: "Wait", description: "Wait 0–5 seconds for a transition, then observe again.",
       parameters: Type.Object({ milliseconds: Type.Integer({ minimum: 0, maximum: 5000 }) }), execute: async (_id, p: any, signal) => {
         await new Promise<void>((resolve, reject) => { const abort = () => { clearTimeout(timer); reject(Error("Cancelled")); };

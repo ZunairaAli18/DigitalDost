@@ -423,6 +423,47 @@ public class CommandServer extends Thread {
                     String action = params.optString("action", "");
                     resp.put("success", GestureController.performGlobalAction(service, action));
                     break;
+                case "flashlight": {
+                    boolean enabled = params.optBoolean("enabled", true);
+                    android.hardware.camera2.CameraManager cm = (android.hardware.camera2.CameraManager) service.getSystemService(android.content.Context.CAMERA_SERVICE);
+                    String torchCam = null;
+                    if (cm != null) {
+                        for (String camId : cm.getCameraIdList()) {
+                            Boolean hasFlash = cm.getCameraCharacteristics(camId).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                            if (Boolean.TRUE.equals(hasFlash)) { torchCam = camId; break; }
+                        }
+                    }
+                    if (torchCam == null) {
+                        resp.put("success", false);
+                        resp.put("error", "No camera flash hardware available on this device.");
+                    } else {
+                        cm.setTorchMode(torchCam, enabled);
+                        resp.put("success", true);
+                        resp.put("enabled", enabled);
+                    }
+                    break;
+                }
+                case "brightness": {
+                    if (!android.provider.Settings.System.canWrite(service)) {
+                        resp.put("success", false);
+                        resp.put("error", "Modify system settings (WRITE_SETTINGS) permission is not granted.");
+                        break;
+                    }
+                    String bAction = params.optString("action", "set").toLowerCase(Locale.ROOT);
+                    int current = android.provider.Settings.System.getInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+                    int target;
+                    if ("up".equals(bAction)) target = Math.min(255, current + 64);
+                    else if ("down".equals(bAction)) target = Math.max(15, current - 64);
+                    else {
+                        int pct = Math.max(5, Math.min(100, params.optInt("level", 50)));
+                        target = Math.round(pct * 255f / 100f);
+                    }
+                    android.provider.Settings.System.putInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                    android.provider.Settings.System.putInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, target);
+                    resp.put("success", true);
+                    resp.put("level", Math.round(target * 100f / 255f));
+                    break;
+                }
                 default:
                     resp.put("success", false);
                     resp.put("error", "Unknown command: " + cmd);

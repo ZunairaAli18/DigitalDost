@@ -100,9 +100,27 @@ public final class GestureController {
                     value = existing.toString() + value;
                 }
             }
+            try {
+                if (!inputNode.isFocused()) {
+                    inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                }
+            } catch (Throwable ignored) {}
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
-            return inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                return true;
+            }
+            // Fallback for custom EditTexts / WebViews / Flutter / React Native inputs: Clipboard + ACTION_PASTE
+            try {
+                ClipboardManager cm = (ClipboardManager) service.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("dost", value));
+                    if (inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return false;
         } catch (Throwable t) {
             Log.w(TAG, "performAction ACTION_SET_TEXT failed", t);
             return false;

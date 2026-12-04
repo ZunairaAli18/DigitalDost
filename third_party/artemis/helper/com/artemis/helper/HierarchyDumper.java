@@ -801,15 +801,27 @@ public final class HierarchyDumper {
      * Window roots are enumerated once and recycled; only the returned node stays alive.
      */
     public static AccessibilityNodeInfo findInputNode(AccessibilityService service) {
+        try {
+            AccessibilityNodeInfo direct = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (direct != null) {
+                if (direct.isEditable()) return direct;
+                safeRecycle(direct);
+            }
+        } catch (Throwable ignored) {}
         List<RawRootEntry> roots = getActiveRawRoots(service);
         AccessibilityNodeInfo found = null;
+        AccessibilityNodeInfo focusedFallback = null;
         try {
             for (RawRootEntry entry : roots) {
                 try {
                     AccessibilityNodeInfo focused = entry.root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
                     if (focused != null) {
-                        found = focused;
-                        return found;
+                        if (focused.isEditable()) {
+                            found = focused;
+                            return found;
+                        }
+                        if (focusedFallback == null) focusedFallback = focused;
+                        else safeRecycle(focused);
                     }
                 } catch (Throwable ignored) {}
             }
@@ -820,8 +832,16 @@ public final class HierarchyDumper {
                     return found;
                 }
             }
+            if (focusedFallback != null) {
+                found = focusedFallback;
+                focusedFallback = null;
+                return found;
+            }
             return null;
         } finally {
+            if (focusedFallback != null && focusedFallback != found) {
+                safeRecycle(focusedFallback);
+            }
             for (RawRootEntry entry : roots) {
                 if (entry.root != found) {
                     safeRecycle(entry.root);

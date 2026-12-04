@@ -1,6 +1,7 @@
 package dev.pocket.agent
 
 import android.app.Dialog
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -9,6 +10,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,27 +31,43 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 
+private val isEmulatorDevice: Boolean by lazy {
+    Build.FINGERPRINT.startsWith("generic") ||
+        Build.FINGERPRINT.startsWith("unknown") ||
+        Build.HARDWARE.contains("goldfish") ||
+        Build.HARDWARE.contains("ranchu") ||
+        Build.MODEL.contains("Emulator") ||
+        Build.MODEL.contains("Android SDK built for") ||
+        Build.PRODUCT.contains("sdk_gphone")
+}
+
 /** The same glass material for Compose navigation and native editable controls. */
 internal fun Modifier.pockoGlass(dark: Boolean, corner: Dp, primary: Boolean = false, pressed: Boolean = false): Modifier = composed {
     val highlight by animateFloatAsState(if (pressed) .09f else 0f, tween(160), label = "glassPress")
-    val backdrop = rememberCanvasBackdrop {
-        drawRect(Brush.linearGradient(when {
-            primary -> listOf(Color(0xFF005DD6), Color(0xFF168CFF), Color(0xFF0063DE))
-            dark -> listOf(Color(0xFF171719), Color(0xFF202022), Color(0xFF141416))
-            else -> listOf(Color(0xFFE4E4E7), Color(0xFFEEEEF0), Color(0xFFD4D4D8))
-        }))
+    val gradientColors = when {
+        primary -> listOf(Color(0xFF005DD6), Color(0xFF168CFF), Color(0xFF0063DE))
+        dark -> listOf(Color(0xFF171719), Color(0xFF202022), Color(0xFF141416))
+        else -> listOf(Color(0xFFE4E4E7), Color(0xFFEEEEF0), Color(0xFFD4D4D8))
     }
-    this.clip(RoundedCornerShape(corner)).drawBackdrop(
-        backdrop = backdrop,
-        shape = { RoundedCornerShape(corner) },
-        effects = { blur(10.dp.toPx()); lens((if (dark) 18.dp else 8.dp).toPx(), (if (dark) 26.dp else 12.dp).toPx()) },
-        onDrawSurface = { drawRect(Color.White.copy(alpha = (if (dark) .035f else .04f) + highlight)) }
-    ).border(
-        1.dp,
-        Brush.verticalGradient(if (dark) listOf(Color.White.copy(alpha = .06f), Color.White.copy(alpha = .02f))
-            else listOf(Color.White.copy(alpha = .16f), Color(0xFFDDE3EC).copy(alpha = .08f))),
-        RoundedCornerShape(corner)
-    )
+    val shape = RoundedCornerShape(corner)
+    val borderBrush = Brush.verticalGradient(if (dark) listOf(Color.White.copy(alpha = .06f), Color.White.copy(alpha = .02f))
+        else listOf(Color.White.copy(alpha = .16f), Color(0xFFDDE3EC).copy(alpha = .08f)))
+    if (isEmulatorDevice) {
+        this.clip(shape)
+            .background(Brush.linearGradient(gradientColors), shape)
+            .background(Color.White.copy(alpha = (if (dark) .04f else .05f) + highlight), shape)
+            .border(1.dp, borderBrush, shape)
+    } else {
+        val backdrop = rememberCanvasBackdrop {
+            drawRect(Brush.linearGradient(gradientColors))
+        }
+        this.clip(shape).drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = { blur(10.dp.toPx()); lens((if (dark) 18.dp else 8.dp).toPx(), (if (dark) 26.dp else 12.dp).toPx()) },
+            onDrawSurface = { drawRect(Color.White.copy(alpha = (if (dark) .035f else .04f) + highlight)) }
+        ).border(1.dp, borderBrush, shape)
+    }
 }
 
 object GlassControls {

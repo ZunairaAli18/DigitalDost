@@ -10,6 +10,7 @@ import org.json.JSONObject;
  * with PockoBots' signature gentle breathing, tilt, and blinking animation while working.
  */
 final class WorkingAvatarView extends FrameLayout {
+    private static final boolean EMULATOR = android.os.Build.HARDWARE.contains("ranchu") || android.os.Build.HARDWARE.contains("goldfish") || android.os.Build.FINGERPRINT.startsWith("generic");
     private final View image;
     private final MascotDrawable mascot;
     private boolean working, ticking;
@@ -53,7 +54,7 @@ final class WorkingAvatarView extends FrameLayout {
         }
     };
 
-    private void start() { if (ticking) return; ticking = true; post(frame); }
+    private void start() { if (ticking || EMULATOR) return; ticking = true; post(frame); }
     private void stop() {
         removeCallbacks(frame);
         ticking = false;

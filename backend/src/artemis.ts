@@ -150,10 +150,10 @@ export class ArtemisBridge {
       (screen.elements || []).map((e: any) => this.signature(e))])).digest("hex");
   }
   private async fresh(screenId: string, signal?: AbortSignal, requireDump = true) {
-    if (!this.last || screenId !== this.last.id || Date.now() - this.last.captured > 60000)
+    if (!this.last || screenId !== this.last.id || Date.now() - this.last.captured > 180000)
       throw Error("Observation expired. Call observe_screen again before acting.");
-    // Fast path: skip redundant /dump round-trip over remote relay when observation is fresh (< 15s)
-    if (!requireDump || (artemisRelay.isConnected() && Date.now() - this.last.captured < 15000)) {
+    // Fast path: skip redundant /dump round-trip when observation is fresh (< 15s)
+    if (!requireDump || Date.now() - this.last.captured < 15000) {
       return this.last;
     }
     const current = await this.request("/dump?fields=elements", undefined, signal);
@@ -189,11 +189,12 @@ export class ArtemisBridge {
   async type(screenId: string, target: Target, text: string, description?: string, signal?: AbortSignal) {
     if (text.length > 4000) throw Error("Text is too long");
     await this.target("tap", screenId, target, description, {}, signal);
+    await new Promise(r => setTimeout(r, 350));
     await this.request("/action", { cmd: "type", text }, signal);
     return "Text entered. Observe and verify the field.";
   }
   async command(screenId: string, cmd: string, args: any = {}, signal?: AbortSignal) {
-    if (!["launch", "open_url", "global", "apps"].includes(cmd)) {
+    if (!["launch", "open_url", "global", "apps", "flashlight", "brightness"].includes(cmd)) {
       await this.fresh(screenId, signal, false);
     }
     const result = await this.request("/action", { cmd, ...args }, signal);
@@ -202,7 +203,7 @@ export class ArtemisBridge {
   }
   async swipe(screenId: string, from: [number, number], to: [number, number], signal?: AbortSignal) {
     const screen = this.last;
-    if (!screen || screenId !== screen.id || Date.now() - screen.captured > 60000)
+    if (!screen || screenId !== screen.id || Date.now() - screen.captured > 180000)
       throw Error("Observation expired. Call observe_screen again before swiping.");
     if (!Array.isArray(from) || from.length !== 2 || !Array.isArray(to) || to.length !== 2)
       throw Error("Swipe from/to must be [x, y] in 0–1000 scale");

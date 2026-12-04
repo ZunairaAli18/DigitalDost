@@ -37,7 +37,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private FrameLayout root, dockOverlay;
     private EditText composer;
     private ChatScrollView chatScroll;
-    private boolean visible, polling, follow = true;
+    private boolean visible, polling, pendingRefresh, pendingRebuild, follow = true;
     private String replyQuote = "", pendingRead = "";
     private final ArrayList<String> messageRows = new ArrayList<>();
     private View jumpToLatest;
@@ -303,7 +303,12 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
     private void refresh(boolean rebuild) {
         if (!visible || api == null) return;
-        if (polling) { main.postDelayed(() -> refresh(rebuild), 100); return; }
+        if (polling) {
+            pendingRefresh = true;
+            if (rebuild) pendingRebuild = true;
+            return;
+        }
+        main.removeCallbacks(poll);
         polling = true;
         io.execute(() -> {
             try {
@@ -315,6 +320,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 }
                 JSONObject nextDetail = (id == null || id.isEmpty()) ? null : api.get("/bots/" + id);
                 final String resolvedId = id == null ? "" : id;
+                final JSONObject fetchedDost = next.optJSONObject("dost");
+                final String detailJson = nextDetail == null ? "" : nextDetail.toString();
+                final String dostJson = fetchedDost == null ? "" : fetchedDost.toString();
                 main.post(() -> {
                     polling = false;
                     if (!visible) return;
@@ -322,25 +330,38 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                     selected = resolvedId;
                     state = next;
                     detail = nextDetail;
-                    JSONObject fetchedDost = next.optJSONObject("dost");
                     if (fetchedDost != null) {
                         dostState = fetchedDost;
                         maybeSpeakStep(fetchedDost);
                     }
                     if (!next.optBoolean("botEngineEnabled")) request("PUT", "/bots/engine", json("enabled", true), v -> {});
-                    String changed = (nextDetail == null ? "" : nextDetail.toString()) + "|" + dostState.toString() + "|" + MobileOverlayService.pinnedFor(selected) + "|" + Settings.canDrawOverlays(this) + "|" + accessibility();
+                    String changed = detailJson + "|" + (fetchedDost != null ? dostJson : dostState.toString()) + "|" + MobileOverlayService.pinnedFor(selected) + "|" + Settings.canDrawOverlays(this) + "|" + accessibility();
                     if (rebuild || selectionChanged || body == null) { shell(); signature = ""; }
                     if (!signature.equals(changed)) {
                         signature = changed;
                         renderDostPanel();
                         if (screen.equals("Chat") && !selected.isEmpty()) renderThread();
                     }
-                    main.postDelayed(poll, 1000);
+                    if (pendingRefresh) {
+                        boolean nextRebuild = pendingRebuild;
+                        pendingRefresh = false;
+                        pendingRebuild = false;
+                        refresh(nextRebuild);
+                    } else {
+                        main.removeCallbacks(poll);
+                        main.postDelayed(poll, 1000);
+                    }
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     polling = false;
-                    if (visible) { main.postDelayed(poll, 2000); if (rebuild) error(e); }
+                    pendingRefresh = false;
+                    pendingRebuild = false;
+                    if (visible) {
+                        main.removeCallbacks(poll);
+                        main.postDelayed(poll, 2000);
+                        if (rebuild) error(e);
+                    }
                 });
             }
         });
@@ -1096,8 +1117,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         boolean offlineOnly = getSharedPreferences("dost-prefs", 0).getBoolean("offlineOnly", true);
         boolean offlineEnabled = getSharedPreferences("dost-prefs", 0).getBoolean("offlineMode", true);
 
-        // Route offline-only or offline system-wide phone commands through DostOfflineController (from fb6d47c)
-        if (offline != null && (offlineOnly || (offlineEnabled && offline.canHandleOffline(value)))) {
+        // Route through DostOfflineController only when Offline mode (No LLM) is ON or backend is unavailable
+        if (offline != null && (offlineOnly || api == null)) {
             lastOfflineReply = "";
             if (composer != null) composer.setText("");
             draft = "";
