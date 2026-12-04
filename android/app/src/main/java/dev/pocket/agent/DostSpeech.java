@@ -34,7 +34,7 @@ public final class DostSpeech {
 
     public static void speak(Context context, String text, boolean force) {
         if (text == null || text.trim().isEmpty()) return;
-        boolean enabled = context.getSharedPreferences("dost-prefs", 0).getBoolean("readAloud", false);
+        boolean enabled = context.getSharedPreferences("dost-prefs", 0).getBoolean("readAloud", true);
         if (!force && !enabled) return;
         init(context);
         String clean = text.replaceAll("[*_`#]+", "").replaceAll("\\s+", " ").trim();
