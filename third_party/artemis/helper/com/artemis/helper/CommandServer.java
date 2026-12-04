@@ -454,18 +454,18 @@ public class CommandServer extends Thread {
                         break;
                     }
                     String bAction = params.optString("action", "set").toLowerCase(Locale.ROOT);
-                    int current = android.provider.Settings.System.getInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
-                    int target;
-                    if ("up".equals(bAction)) target = Math.min(255, current + 64);
-                    else if ("down".equals(bAction)) target = Math.max(15, current - 64);
-                    else {
-                        int pct = Math.max(5, Math.min(100, params.optInt("level", 50)));
-                        target = Math.round(pct * 255f / 100f);
-                    }
+                    int current = android.provider.Settings.System.getInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 36);
+                    int currentPct = (int) Math.round(Math.pow(Math.max(1, current) / 255.0, 1.0 / 2.8) * 100.0);
+                    int targetPct;
+                    if ("up".equals(bAction)) targetPct = Math.min(100, currentPct + 25);
+                    else if ("down".equals(bAction)) targetPct = Math.max(5, currentPct - 25);
+                    else targetPct = Math.max(5, Math.min(100, params.optInt("level", 50)));
+                    // Android 12+ Quick Settings slider uses a logarithmic/gamma perceptual scale
+                    int target = Math.max(2, Math.min(255, (int) Math.round(Math.pow(targetPct / 100.0, 2.8) * 255.0)));
                     android.provider.Settings.System.putInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
                     android.provider.Settings.System.putInt(service.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, target);
                     resp.put("success", true);
-                    resp.put("level", Math.round(target * 100f / 255f));
+                    resp.put("level", targetPct);
                     break;
                 }
                 default:
